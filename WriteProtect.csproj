@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <OutputType>WinExe</OutputType><TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <AssemblyName>WriteProtect</AssemblyName><RootNamespace>WriteProtect</RootNamespace>
+    <OutputPath>bin\$(Configuration)\</OutputPath><PlatformTarget>x64</PlatformTarget>
+    <LangVersion>5</LangVersion><ApplicationManifest>app.manifest</ApplicationManifest>
+    <DebugSymbols>false</DebugSymbols><DebugType>none</DebugType><Optimize>true</Optimize><Deterministic>true</Deterministic><PathMap>$(MSBuildProjectDirectory)=.</PathMap>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System"/><Reference Include="System.Core"/>
+    <Reference Include="System.Drawing"/><Reference Include="System.Windows.Forms"/>
+    <Reference Include="System.Management"/><Reference Include="System.ServiceProcess"/>
+    <Reference Include="System.Web.Extensions"/><Reference Include="System.Security"/>
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="src\Core.cs"/><Compile Include="src\WindowsStorage.cs"/>
+    <Compile Include="src\Ipc.cs"/><Compile Include="src\Program.cs"/><Compile Include="src\Tray.cs"/>
+    <Compile Include="src\DeviceWatcher.cs"/>
+    <Compile Include="src\KernelGate.cs"/>
+    <Compile Include="src\Lang.cs"/>
+    <Compile Include="src\UpdateCheck.cs"/>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets"/>
+</Project>
