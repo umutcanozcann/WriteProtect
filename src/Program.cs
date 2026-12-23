@@ -10,7 +10,7 @@ using System.Windows.Forms;
 #if KERNEL_GATE
 [assembly: System.Reflection.AssemblyVersion("2.0.0.4")]
 #else
-[assembly: System.Reflection.AssemblyVersion("1.3.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.5.0")]
 #endif
 [assembly: System.Reflection.AssemblyDescription("USB yazma koruma servisi ve sistem tepsisi")]
 
@@ -65,6 +65,8 @@ namespace WriteProtect
         }
         private void StopGuard()
         {
+            // Zorla çıkarma sırasında disk geçici çevrimdışıdır; yarıda kalmasın.
+            for (int wait = 0; wait < 80 && engine != null && engine.EjectRunning; wait++) Thread.Sleep(100);
             stop.Set(); if (server != null) server.Dispose();
             if (watcher != null) watcher.Dispose();
             if (worker != null && !worker.Join(10000)) { ExitCode = 1; return; }
@@ -78,6 +80,53 @@ namespace WriteProtect
         {
             string boot = WindowsStorage.BootId();
             return new Engine(new WindowsStorage(), new WindowsPolicy(), new Journal(Path.Combine(Audit.DirectoryPath, "ownership.json"), boot), new TrustedStore(Path.Combine(Audit.DirectoryPath, "trusted.json")), Audit.Write, () => DateTime.UtcNow, boot);
+        }
+        // Tek yönetici onayında: önce güvenli çıkarma, sürücü kullanımdaysa kullanıcıya sorup zorla. 2 = kullanıcı vazgeçti.
+        private static int EjectCommand(string command)
+        {
+            string[] parts = command.Split(':');
+            if (parts.Length != 2) throw new ArgumentException(command);
+            bool force = parts[0] == "ejectforce";
+            DiskInfo disk = PipeClient.Call("status", false).Disks.Find(d => d.CommandId == parts[1]);
+            string name = disk == null ? "" : (disk.Name + "  (" + disk.Volumes + ")\n\n");
+            string blockers = "";
+            if (!force)
+            {
+                Status safe = EjectAndWait(command);
+                if (safe.Ok) return 0;
+                if (!safe.InUse) throw new IOException(safe.Message);
+                blockers = Blockers.Describe(safe.Blockers) + "\n\n";
+            }
+            string question = name + (force ? "" : L.T("Sürücü kullanımda; Windows güvenli çıkarmayı reddetti.") + "\n\n" + blockers)
+                + L.T("Zorla çıkarılsın mı? Bu sürücüdeki açık dosyalar kapatılır; programlarda kaydedilmemiş değişiklikler kaybolur. Süren kopyalama varsa yarım kalır.");
+            if (MessageBox.Show(question, L.T("WriteProtect — Zorla çıkar"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2, MessageBoxOptions.DefaultDesktopOnly) != DialogResult.Yes) return 2;
+            Status result = EjectAndWait("ejectforce:" + parts[1]);
+            if (!result.Ok) throw new IOException(L.Msg(result.Message) + (result.InUse ? "\n\n" + Blockers.Describe(result.Blockers) : ""));
+            return 0;
+        }
+        private static int ForceProtect(string token)
+        {
+            DiskInfo disk = PipeClient.Call("status", false).Disks.Find(d => d.CommandId == token);
+            string name = disk == null ? "" : (disk.Name + "  (" + disk.Volumes + ")\n\n");
+            string question = name + L.T("Sürücü kullanımda; koruma güvenle uygulanamadı.") + "\n\n"
+                + L.T("Zorla korumaya alınsın mı? Bekleyen veriler diske yazılır, bu sürücüdeki açık dosyalar kapatılır ve sürücü kısa süre kaybolup salt okunur geri gelir. Programlarda kaydedilmemiş değişiklikler kaybolur.");
+            if (MessageBox.Show(question, L.T("WriteProtect — Zorla koruma"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2, MessageBoxOptions.DefaultDesktopOnly) != DialogResult.Yes) return 2;
+            Status result = EjectAndWait("onforce:" + token);
+            if (!result.Ok) throw new IOException(result.Message);
+            return 0;
+        }
+        private static Status EjectAndWait(string command)
+        {
+            Status result = PipeClient.Call(command, false);
+            DateTime limit = DateTime.UtcNow.AddMinutes(4);
+            while (result.Pending)
+            {
+                if (DateTime.UtcNow > limit) throw new IOException("İşlem hâlâ bitmedi; sürücü yanıt vermiyor. Fişi çekmeyin.");
+                Thread.Sleep(400);
+                try { result = PipeClient.Call("ejectresult:" + command.Split(':')[1], false); }
+                catch (System.TimeoutException) { } // kanal o an meşgul
+            }
+            return result;
         }
         public static bool IsAdmin() { return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator); }
         [STAThread]
@@ -104,8 +153,10 @@ namespace WriteProtect
                 if (args.Length == 2 && args[0] == "--command")
                 {
                     if (!IsAdmin()) throw new UnauthorizedAccessException("Yönetici yetkisi gerekli.");
+                    if (args[1].StartsWith("eject")) return EjectCommand(args[1]);
                     Status s = PipeClient.Call(args[1], false);
-                    if (!s.Ok || !s.Healthy) throw new IOException(s.Message + "\n" + s.Error);
+                    if (!s.Ok && s.InUse && args[1].StartsWith("on:")) return ForceProtect(args[1].Substring(3));
+                    if (!s.Ok) throw new IOException(s.Message);
                     return 0;
                 }
                 Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);

@@ -40,7 +40,7 @@ try {
     # Delete only the explicit application files in the verified installation folder; retain logs.
     $uninstallKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WriteProtect'
     if (Test-Path -LiteralPath $uninstallKey) { Remove-Item -LiteralPath $uninstallKey }
-    foreach ($name in @('WriteProtect.exe','Install.ps1','Uninstall.ps1','Verify-Service.ps1','Kur.cmd','Kaldir.cmd','KULLANIM.md','USAGE.md','VALIDATION.md','SHA256SUMS.txt')) {
+    foreach ($name in @('WriteProtect.exe','Install.ps1','Uninstall.ps1','Verify-Service.ps1','Kur.cmd','Kaldir.cmd','KULLANIM.md','USAGE.md','LICENSE','VALIDATION.md','SHA256SUMS.txt')) {
         $file = [IO.Path]::GetFullPath((Join-Path $target $name))
         if ([IO.Path]::GetDirectoryName($file) -ne $target) { throw (M 'Kurulum klasörü sınırı ihlali.' 'Installation folder boundary violation.') }
         if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }

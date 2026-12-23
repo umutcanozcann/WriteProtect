@@ -41,12 +41,13 @@ try {
     if (-not (Test-Path -LiteralPath $manifestPath)) { throw (M 'Paket SHA256SUMS.txt dosyası eksik.' 'The package SHA256SUMS.txt file is missing.') }
     $checked = @{}
     foreach ($line in Get-Content -LiteralPath $manifestPath) {
-        if ($line -notmatch '^([a-fA-F0-9]{64})  ([A-Za-z0-9._-]+)$') { throw (M 'Geçersiz paket manifesti.' 'Invalid package manifest.') }
+        # -cnotmatch: harf duyarsız karşılaştırma Türkçe bölge ayarında I/ı yüzünden geçerli adları reddeder.
+        if ($line -cnotmatch '^([a-fA-F0-9]{64})  ([A-Za-z0-9._-]+)$') { throw (M 'Geçersiz paket manifesti.' 'Invalid package manifest.') }
         $expected = $Matches[1]; $name = $Matches[2]
         if ((Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $name) -Algorithm SHA256).Hash -ne $expected) { throw ((M 'Paket bütünlüğü hatası: {0}' 'Package integrity error: {0}') -f $name) }
         $checked[$name] = $true
     }
-    foreach ($name in @('WriteProtect.exe','Install.ps1','Uninstall.ps1','Verify-Service.ps1','Kur.cmd','Kaldir.cmd','KULLANIM.md','USAGE.md')) {
+    foreach ($name in @('WriteProtect.exe','Install.ps1','Uninstall.ps1','Verify-Service.ps1','Kur.cmd','Kaldir.cmd','KULLANIM.md','USAGE.md','LICENSE')) {
         if (-not $checked.ContainsKey($name)) { throw ((M 'Manifest girdisi eksik: {0}' 'Manifest entry missing: {0}') -f $name) }
     }
     foreach ($folder in @($target,$data)) {
@@ -77,7 +78,7 @@ try {
         Stop-Process -Id $running.Id -Force -ErrorAction SilentlyContinue
         if (-not $running.WaitForExit(10000)) { throw (M 'Eski WriteProtect süreci kapanmadı; güncelleme durduruldu.' 'The old WriteProtect process did not exit; update stopped.') }
     }
-    foreach ($name in @('WriteProtect.exe','Install.ps1','Uninstall.ps1','Verify-Service.ps1','Kur.cmd','Kaldir.cmd','KULLANIM.md','USAGE.md','VALIDATION.md','SHA256SUMS.txt')) {
+    foreach ($name in @('WriteProtect.exe','Install.ps1','Uninstall.ps1','Verify-Service.ps1','Kur.cmd','Kaldir.cmd','KULLANIM.md','USAGE.md','LICENSE','VALIDATION.md','SHA256SUMS.txt')) {
         $source = Join-Path $PSScriptRoot $name
         $dest = Join-Path $target $name
         if ([IO.Path]::GetFullPath($source) -ne [IO.Path]::GetFullPath($dest)) {
@@ -88,7 +89,7 @@ try {
         }
     }
     if (-not (Test-Path -LiteralPath 'HKLM:\SOFTWARE\WriteProtectGuard')) { New-Item -Path 'HKLM:\SOFTWARE\WriteProtectGuard' | Out-Null }
-    New-ItemProperty -Path 'HKLM:\SOFTWARE\WriteProtectGuard' -Name InstalledVersion -Value '1.3.1' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path 'HKLM:\SOFTWARE\WriteProtectGuard' -Name InstalledVersion -Value '1.4.5' -PropertyType String -Force | Out-Null
     New-ItemProperty -Path 'HKLM:\SOFTWARE\WriteProtectGuard' -Name Language -Value $Language -PropertyType String -Force | Out-Null
     if (-not $existing) {
         New-Service -Name $serviceName -BinaryPathName $binary -DisplayName 'WriteProtect USB Yazma Koruması' -StartupType Automatic -Description 'Sürücü bazında USB yazma koruması; güvenilir sürücüler açılışta yazılabilir.' | Out-Null
@@ -104,13 +105,15 @@ try {
     if (-not (Test-Path -LiteralPath $uninstallKey)) { New-Item -Path $uninstallKey | Out-Null }
     $uninstallCommand = '"{0}\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "{1}"' -f $env:SystemRoot, (Join-Path $target 'Uninstall.ps1')
     $sizeKb = [int]((Get-ChildItem -LiteralPath $target -File | Measure-Object Length -Sum).Sum / 1KB)
-    foreach ($entry in @(@('DisplayName','WriteProtect','String'), @('DisplayVersion','1.3.1','String'), @('DisplayIcon',$exe,'String'), @('InstallLocation',$target,'String'),
+    foreach ($entry in @(@('DisplayName','WriteProtect','String'), @('DisplayVersion','1.4.5','String'), @('DisplayIcon',$exe,'String'), @('InstallLocation',$target,'String'),
                          @('UninstallString',$uninstallCommand,'String'), @('NoModify',1,'DWord'), @('NoRepair',1,'DWord'), @('EstimatedSize',$sizeKb,'DWord'))) {
         New-ItemProperty -Path $uninstallKey -Name $entry[0] -Value $entry[1] -PropertyType $entry[2] -Force | Out-Null
     }
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'WriteProtect.lnk'))
-    $shortcut.TargetPath = $exe; $shortcut.WorkingDirectory = $target; $shortcut.Save()
+    $shortcut.TargetPath = $exe; $shortcut.WorkingDirectory = $target; $shortcut.IconLocation = "$exe,0"; $shortcut.Save()
+    # Simge önbelleği eski (simgesiz) görünümü tutmasın; başarısız olursa kurulum etkilenmez.
+    try { & "$env:SystemRoot\System32\ie4uinit.exe" -show } catch { }
     @{ success=$true; installedUtc=[DateTime]::UtcNow.ToString('o'); target=$target; service=(Get-Service $serviceName).Status.ToString() } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $data 'install-result.json') -Encoding UTF8
     if (-not $NoTray) { Start-Process -FilePath $exe -WorkingDirectory $target -WindowStyle Hidden }
     Write-Output (M 'WriteProtect kuruldu. Yeni bağlantılar korumalı; güvenilir sürücüler yazılabilir.' 'WriteProtect installed. New connections are protected; trusted drives are writable.')

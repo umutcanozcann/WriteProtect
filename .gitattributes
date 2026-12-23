@@ -1,6 +1,2 @@
-*.ps1 text eol=crlf
-*.cmd text eol=crlf
-*.cs text eol=crlf
-*.csproj text eol=crlf
-*.manifest text eol=crlf
-*.png binary
+# Keep line endings as they are, so a clone builds the same executable.
+* -text

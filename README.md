@@ -1,8 +1,8 @@
 # WriteProtect
 
-**Per-drive USB write protection for Windows 10/11 x64.** New USB disks become read-only automatically, each drive is switched from its own card, and drives you trust start writable at boot.
+**Per-drive USB write protection for Windows 10/11 x64.** New USB disks become read-only automatically, each drive is switched and ejected from its own card, and drives you trust start writable at boot.
 
-![The WriteProtect window: one card per USB drive with Protection ON / Protection OFF / Remove trust](docs/img/main-window-en.png)
+![The WriteProtect window: one card per USB drive with Protection ON / Protection OFF / Remove trust / Eject](docs/img/main-window-en.png)
 
 WriteProtect has two parts: a Windows service (`WriteProtectGuard`) that runs in the background, and a system tray application in the user session. The interface is in English and Turkish.
 
@@ -21,8 +21,10 @@ Get the latest build from [Releases](https://github.com/umutcanozcann/WriteProte
 The executables are not code-signed, so Windows SmartScreen may warn. Check the download against `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\WriteProtect-1.3.1-Setup.exe -Algorithm SHA256
+Get-FileHash .\WriteProtect-1.4.5-Setup.exe -Algorithm SHA256
 ```
+
+**Use 1.4.5 or later.** Version 1.3.1 cannot be installed on Windows with a Turkish regional format ("Invalid package manifest").
 
 Requirements: Windows 10 or 11 x64 and .NET Framework 4.8 (included in current Windows). Installation needs administrator approval.
 
@@ -37,11 +39,19 @@ Requirements: Windows 10 or 11 x64 and .NET Framework 4.8 (included in current W
 | Protection ON on the drive card | Write protected | Protected unless trusted |
 | Trust drive | Writable; a persistent record is created | Writable automatically |
 | Remove trust | Record deleted, protected immediately | Protected |
+| Eject | Safe eject; forced only with your approval | As above, after unplugging and reconnecting |
 
 * **Right after installation**, connected USB disks without a trust record are made read-only. Close open files first.
 * **Scope:** USB mass storage (flash drives, USB HDD/SSD). Internal SATA/NVMe disks, the boot/system disk and disks holding the page file are never modified. eSATA/Thunderbolt, RAID, network drives and MTP phones are out of scope.
 * **Drive identity:** trust is not stored by drive letter. Windows UniqueId, serial number, model and capacity are checked together. A disk with an insufficient serial number cannot be trusted. This is not cryptographic device authentication.
-* **Mechanism:** the service listens to Windows device events, sets the read-only disk attribute with `IOCTL_DISK_SET_DISK_ATTRIBUTES` and reads it back together with `IOCTL_DISK_IS_WRITABLE`. It does not write files, format disks or take them offline.
+* **Mechanism:** the service listens to Windows device events, sets the read-only disk attribute with `IOCTL_DISK_SET_DISK_ATTRIBUTES` and reads it back together with `IOCTL_DISK_IS_WRITABLE`. It does not write files or format disks. Only a forced action, which you approve, takes a disk offline temporarily.
+
+## Eject and drives in use
+
+* **Eject** asks Windows for a safe eject first; no open file is closed. If the drive is in use, WriteProtect asks before it forces the eject, and lists the blocking programs with their PID when Windows recorded them.
+* **Protection ON for a drive in use** can also be forced with your approval. This is new and has been tested with simulated storage only, not yet on a real disk: try it first on a drive without important data.
+* **Forcing closes open files; unsaved changes are lost** and a running copy stays incomplete. If the operation is shown as failed, do not unplug the drive.
+* Nothing is ejected if another disk is attached to the same USB device. System and internal disks cannot be ejected.
 
 Full usage notes ship with the program: [`packaging/USAGE.md`](packaging/USAGE.md) (English) and [`packaging/KULLANIM.md`](packaging/KULLANIM.md) (Turkish). Test results: [`VALIDATION.md`](VALIDATION.md).
 
@@ -68,7 +78,8 @@ Needs Visual Studio Build Tools (MSBuild) and the .NET Framework 4.8 targeting p
 ## Repository layout
 
 ```
-src/         service, tray application, update check (C#)
+src/         service, tray application, USB eject, update check (C#)
+assets/      application icon
 setup/       single-file installer
 packaging/   install/uninstall scripts and usage notes
 tests/       C# tests

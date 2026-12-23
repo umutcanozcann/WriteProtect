@@ -14,9 +14,9 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("WriteProtect Setup")]
 [assembly: AssemblyProduct("WriteProtect")]
-[assembly: AssemblyDescription("WriteProtect 1.3.1 kurulum programı / installer")]
-[assembly: AssemblyVersion("1.3.1.0")]
-[assembly: AssemblyFileVersion("1.3.1.0")]
+[assembly: AssemblyDescription("WriteProtect 1.4.5 kurulum programı / installer")]
+[assembly: AssemblyVersion("1.4.5.0")]
+[assembly: AssemblyFileVersion("1.4.5.0")]
 
 namespace WriteProtect.Setup
 {
@@ -25,7 +25,7 @@ namespace WriteProtect.Setup
     // Kullanım: WriteProtect-Setup.exe [--lang tr|en] [--quiet] [--no-launch]
     public static class Program
     {
-        public const string Version = "1.3.1";
+        public const string Version = "1.4.5";
         [STAThread]
         public static int Main(string[] args)
         {
@@ -170,7 +170,7 @@ namespace WriteProtect.Setup
             lang = language;
             AutoScaleMode = AutoScaleMode.Font; Font = new Font("Segoe UI", 9.5f);
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Back; ForeColor = Ink; ClientSize = new Size(620, 470); Icon = SystemIcons.Shield; Padding = new Padding(24, 18, 24, 16);
+            BackColor = Back; ForeColor = Ink; ClientSize = new Size(620, 470); Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Shield; Padding = new Padding(24, 18, 24, 16);
 
             TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, BackColor = Back };
             for (int i = 0; i < 6; i++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));

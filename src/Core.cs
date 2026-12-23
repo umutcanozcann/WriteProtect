@@ -34,6 +34,7 @@ namespace WriteProtect
         public List<VolumeState> VolumeStates { get; set; }
         public string State { get; set; }
         public string Error { get; set; }
+        public bool InUse { get; set; }
         public string CommandId { get; set; }
         public bool Trusted { get; set; }
         public bool CanTrust { get; set; }
@@ -62,11 +63,15 @@ namespace WriteProtect
     {
         public bool Ok { get; set; }
         public string Message { get; set; }
+        public bool InUse { get; set; }
+        public bool Pending { get; set; }
+        public List<Blocker> Blockers { get; set; }
         public bool PolicyEnabled { get; set; }
         public bool Healthy { get; set; }
         public bool Diagnostic { get; set; }
         public string UpdatedUtc { get; set; }
         public string Error { get; set; }
+        public string GlobalError { get; set; }
         public List<DiskInfo> Disks { get; set; }
         public List<TrustedDevice> TrustedDevices { get; set; }
     }
@@ -75,6 +80,8 @@ namespace WriteProtect
         List<DiskInfo> Enumerate();
         void Probe(DiskInfo disk);
         void SetReadOnly(DiskInfo disk, bool value);
+        void Eject(DiskInfo disk, bool force);
+        void ForceReadOnly(DiskInfo disk);
     }
     public interface IPolicy
     {
@@ -200,9 +207,13 @@ namespace WriteProtect
                 if (command == "status") return Snapshot();
                 if (!admin) return new Status { Ok = false, Message = "Bu işlem yönetici onayı gerektirir." };
                 string[] parts = (command ?? "").Split(':');
-                if (parts.Length != 2 || !new[] { "on", "off", "trust", "untrust", "forget" }.Contains(parts[0])) return Failure("Geçersiz komut.");
+                if (parts.Length != 2 || !new[] { "on", "off", "trust", "untrust", "forget", "eject", "ejectforce", "ejectresult", "onforce" }.Contains(parts[0])) return Failure("Geçersiz komut.");
+                if (parts[0] == "eject" || parts[0] == "ejectforce") return StartEject(parts[1], parts[0] == "ejectforce", false);
+                if (parts[0] == "onforce") return StartEject(parts[1], true, true);
+                if (parts[0] == "ejectresult") return EjectResult(parts[1]);
                 string verb = parts[0], token = parts[1];
                 bool grant = verb == "off" || verb == "trust";
+                if (job != null && !job.Done && job.Token == token) return Failure("Çıkarma sürüyor.");
                 Connection pending = null;
                 List<TrustedDevice> previousRules = null;
                 try
@@ -220,7 +231,8 @@ namespace WriteProtect
                         var disk = status.Disks.FirstOrDefault(d => d.CommandId == token && d.Eligible);
                         if (disk == null || !connections.TryGetValue(disk.Key, out pending))
                             return Failure("Bağlantı değişti. Sürücüyü yeniden seçin.");
-                        if (grant && (!status.Healthy || status.PolicyEnabled || trustError != null || journalError != null || !removed.IsEmpty))
+                        // Başka bir diskin sorunu bu diske verilecek izni engellemez; yalnız genel hatalar engeller.
+                        if (grant && (status.GlobalError != null || status.PolicyEnabled || trustError != null || journalError != null || !removed.IsEmpty))
                             return Failure("Yazma izni doğrulanamadı.");
                         if (verb == "trust" && !disk.CanTrust) return Failure("Benzersiz disk kimliği gerekli.");
                         if (verb == "trust")
@@ -239,12 +251,14 @@ namespace WriteProtect
                     log("command", command);
                     Tick();
                     var current = status.Disks.FirstOrDefault(d => d.CommandId == token);
+                    if (verb == "forget" && status.Disks.Any(d => d.TrustId == token && d.Error != null))
+                        throw new IOException("Güven kaldırıldı ancak koruma tamamlanamadı.");
                     if (verb != "forget" && (current == null || current.Error != null ||
                         current.State != (grant ? "KORUMA KAPALI" : "KORUMA AÇIK")))
-                        throw new IOException("İstenen disk durumu doğrulanamadı. " + status.Error);
+                        throw new IOException("İstenen disk durumu doğrulanamadı. " + (current == null ? status.Error : current.Error));
                     if (grant)
                     {
-                        if (!removed.IsEmpty || !status.Healthy) throw new IOException("Yazma izni iptal edildi. " + status.Error);
+                        if (!removed.IsEmpty || status.GlobalError != null) throw new IOException("Yazma izni iptal edildi. " + status.Error);
                         if (verb == "trust")
                         {
                             if (!current.Trusted) throw new IOException("Kimlik doğrulanamadı.");
@@ -268,8 +282,78 @@ namespace WriteProtect
                         pending.Override = true;
                         Tick();
                     }
-                    return Failure(ex.Message + " " + status.Error);
+                    Status failed = Failure(ex.Message);
+                    failed.InUse = status.Disks.Any(d => d.CommandId == token && d.InUse);
+                    return failed;
                 }
+            }
+        }
+        // Çıkarma, yavaş diskte bir dakikayı aşabilir. Bu yüzden gate kilidi dışında çalışır: öteki disklerin
+        // koruması ve arayüz sürer, tarama ise çıkarılan diske dokunmaz. İstemci sonucu "ejectresult" ile sorar.
+        private class EjectJob { public string Token; public string Key; public bool Protect; public bool Done; public Status Result; }
+        private EjectJob job;
+        public Action<Action> RunEject = work => new System.Threading.Thread(() => work()) { IsBackground = true, Name = "WriteProtect eject" }.Start();
+        private bool Ejecting(DiskInfo disk) { return job != null && !job.Done && job.Key == disk.Key; }
+        public bool EjectRunning { get { lock (gate) return job != null && !job.Done; } }
+        private Status EjectResult(string token)
+        {
+            if (job == null || job.Token != token) return Failure("Çıkarma kaydı bulunamadı.");
+            return job.Done ? job.Result : new Status { Ok = true, Pending = true, Message = "Çıkarma sürüyor." };
+        }
+        // Koruma ve güven kararlarını değiştirmez.
+        // protect: çıkarmaz; kullanımdaki sürücüyü kullanıcı onayıyla zorla ayırıp salt okunur bağlar.
+        private Status StartEject(string token, bool force, bool protect)
+        {
+            if (job != null && !job.Done) return Failure("Çıkarma sürüyor.");
+            Tick();
+            DiskInfo disk = status.Disks.FirstOrDefault(d => d.CommandId == token && d.Eligible);
+            if (disk == null || !connections.ContainsKey(disk.Key)) return Failure("Bağlantı değişti. Sürücüyü yeniden seçin.");
+            log("command", (protect ? "onforce:" : force ? "ejectforce:" : "eject:") + token);
+            if (protect)
+            {
+                List<string> ownership = new List<string>();
+                if (!disk.ReadOnly) { HashSet<string> next = new HashSet<string>(owned); next.Add(disk.Key); RecordOwnership(next, ownership); }
+                if (ownership.Count > 0) return Failure(ownership[0]);
+                try { if (disk.Trusted) SetHold(disk, boot); } catch (Exception ex) { return Failure(ex.Message); }
+                connections[disk.Key].Override = true;
+            }
+            EjectJob current = new EjectJob { Token = token, Key = disk.Key, Protect = protect };
+            job = current; disk.State = protect ? "KORUMA UYGULANIYOR" : "ÇIKARILIYOR";
+            RunEject(() => FinishEject(current, disk, force));
+            return EjectResult(token);
+        }
+        private void FinishEject(EjectJob current, DiskInfo disk, bool force)
+        {
+            Exception error = null;
+            try { if (current.Protect) storage.ForceReadOnly(disk); else storage.Eject(disk, force); } catch (Exception ex) { error = ex; }
+            if (current.Protect)
+            {
+                lock (gate)
+                {
+                    current.Done = true; Tick();
+                    DiskInfo after = status.Disks.FirstOrDefault(d => d.CommandId == current.Token);
+                    bool ok = error == null && after != null && after.Error == null && after.State == "KORUMA AÇIK";
+                    string why = error != null ? error.Message : after == null ? "Bağlantı değişti." : after.Error;
+                    try { log(ok ? "protect" : "protect-failed", "Disk " + disk.Number + (ok ? " zorla korumaya alındı." : ": " + why)); } catch { }
+                    current.Result = ok ? new Status { Ok = true } : Failure(why ?? "İstenen disk durumu doğrulanamadı.");
+                }
+                return;
+            }
+            lock (gate)
+            {
+                DriveInUseException busy = error as DriveInUseException;
+                string who = busy == null || busy.Blockers == null || busy.Blockers.Count == 0 ? "" : " Engelleyen: " + string.Join(", ", busy.Blockers.Select(b => b.Name + " (PID " + b.Pid + ")"));
+                try
+                {
+                    if (error == null) log("eject", "Disk " + disk.Number + (force ? " zorla" : " güvenle") + " çıkarıldı.");
+                    else log("eject-failed", "Disk " + disk.Number + ": " + error.Message + who);
+                }
+                catch { }
+                if (error == null) connections.Remove(disk.Key);
+                current.Result = error == null ? new Status { Ok = true, Message = "Çıkarıldı." } : Failure(error.Message);
+                current.Result.InUse = busy != null; current.Result.Blockers = busy == null ? null : busy.Blockers;
+                current.Done = true;
+                Tick();
             }
         }
         private static Status Failure(string message) { return new Status { Ok = false, Message = message }; }
@@ -283,7 +367,7 @@ namespace WriteProtect
             lock (gate)
             {
                 List<DiskInfo> disks = new List<DiskInfo>();
-                List<string> errors = new List<string>();
+                List<string> errors = new List<string>(), diskErrors = new List<string>();
                 bool policyEnabled = false;
                 if (trustError != null) errors.Add(trustError);
                 if (journalError != null) errors.Add(journalError);
@@ -308,18 +392,19 @@ namespace WriteProtect
                     if (errors.Count > 0) denyGrants = true;
                     foreach (DiskInfo disk in disks)
                     {
-                        disk.Error = null; disk.CommandId = null; disk.Trusted = false; disk.CanTrust = false;
+                        disk.Error = null; disk.InUse = false; disk.CommandId = null; disk.Trusted = false; disk.CanTrust = false;
                         if (!disk.Eligible) { connections.Remove(disk.Key); disk.State = "KAPSAM DIŞI"; continue; }
                         Connection connection;
                         if (!connections.TryGetValue(disk.Key, out connection)) { connection = new Connection { Path = disk.Path }; connections.Add(disk.Key, connection); }
                         disk.CommandId = connection.Id;
+                        if (Ejecting(disk)) { disk.State = job.Protect ? "KORUMA UYGULANIYOR" : "ÇIKARILIYOR"; disk.DesiredReadOnly = disk.ReadOnly; continue; }
 #if KERNEL_GATE
                         if (string.IsNullOrEmpty(disk.KernelSession))
                         {
                             disk.CommandId = null;
                             disk.State = "FİLTRE DOĞRULANAMADI";
                             disk.Error = disk.FileSystemError;
-                            errors.Add("Disk " + disk.Number + ": " + disk.Error);
+                            diskErrors.Add("Disk " + disk.Number + ": " + disk.Error);
                             continue;
                         }
 #endif
@@ -378,7 +463,7 @@ namespace WriteProtect
                         }
                         catch (Exception ex)
                         {
-                            disk.Error = ex.Message;
+                            disk.Error = ex.Message; disk.InUse = ex is DriveInUseException;
                             disk.State = "KORUMA TAMAMLANMADI";
                             if (!disk.DesiredReadOnly)
                             {
@@ -397,13 +482,13 @@ namespace WriteProtect
                                 }
                                 catch (Exception rollback) { disk.Error += " Geri alma: " + rollback.Message; }
                             }
-                            errors.Add("Disk " + disk.Number + ": " + disk.Error);
+                            diskErrors.Add("Disk " + disk.Number + ": " + disk.Error);
                         }
                     }
                 }
                 catch (Exception ex) { connections.Clear(); errors.Add("Disk taraması: " + ex.Message); }
-                status = new Status { Ok = true, PolicyEnabled = policyEnabled, Healthy = errors.Count == 0, UpdatedUtc = now().ToString("o"),
-                    Error = string.Join(" | ", errors), Disks = disks, TrustedDevices = trusted,
+                status = new Status { Ok = true, PolicyEnabled = policyEnabled, Healthy = errors.Count + diskErrors.Count == 0, GlobalError = errors.Count == 0 ? null : string.Join(" | ", errors), UpdatedUtc = now().ToString("o"),
+                    Error = string.Join(" | ", errors.Concat(diskErrors)), Disks = disks, TrustedDevices = trusted,
                     Message = "Sürücü bazında koruma; yeni bağlantılar varsayılan korumalı" };
                 string summary = policyEnabled + "|" + status.Error + "|" + string.Join(";", disks.Select(d => d.Number + ":" + d.State + ":" + d.Trusted));
                 if (summary != lastSummary)

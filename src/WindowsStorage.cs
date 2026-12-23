@@ -164,6 +164,9 @@ namespace WriteProtect
                     // Retain physical protection as a partial safeguard, but never claim full protection.
                     // Do not clear read-only behind the user's back to flush a stale NTFS cache.
                     if (value) { try { SetAttribute(handle, true); } catch { } }
+                    Win32Exception native = ex as Win32Exception;
+                    if (native != null && (native.NativeErrorCode == 5 || native.NativeErrorCode == 32 || native.NativeErrorCode == 33))
+                        throw new DriveInUseException("Sürücü kullanımda olduğu için koruma geçişi tamamlanamadı.");
                     throw new IOException("Koruma geçişi tamamlanamadı; birim güvenle kilitlenip yeniden bağlanamadı. Açık dosya/pencereleri kapatın. Zorla ayırma yapılmadı. " + ex.Message, ex);
                 }
                 finally
@@ -173,6 +176,119 @@ namespace WriteProtect
                 }
             }
 #endif
+        }
+        // Güvenli: yalnız Windows'tan ister; açık dosya varsa Windows reddeder ve hiçbir şey kapatılmaz.
+        // Zorla: önbellek diske yazılır, birimler açık dosyalara rağmen ayrılır, sonra yeniden istenir.
+        public void Eject(DiskInfo disk, bool force)
+        {
+            using (Open(disk, false)) { } // kimlik ve USB veri yolu denetimi
+            string device = UsbEject.ResolveDevice(disk.Path); DateTime started = DateTime.UtcNow.AddMilliseconds(-50);
+            string veto = null, offlineError = null; bool offline = false, ejected = false;
+            System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                for (int attempt = 0; attempt < (force ? 3 : 1) && clock.Elapsed < TimeSpan.FromSeconds(90); attempt++)
+                {
+                    if (attempt > 0) System.Threading.Thread.Sleep(400);
+                    if (force && !offline)
+                    {
+                        ForceDismount(disk);
+                        // Ayrılan birimi Explorer ya da ağ paylaşımı hemen yeniden açar ve çıkarmayı engeller.
+                        // Diski çevrimdışı almak birimi tümüyle kaldırır. Kalıcı değildir: yeniden takınca çevrimiçi gelir.
+                        try { using (SafeFileHandle handle = Open(disk, true)) SetOffline(handle, true); offline = true; WaitVolumesGone(disk); }
+                        catch (Exception ex) { offlineError = " Çevrimdışı: " + ex.Message; } // çıkarılabilir ortamda desteklenmeyebilir
+                    }
+                    if (!UsbEject.Request(disk.Path, out veto)) continue;
+                    ejected = true;
+                    for (int wait = 0; wait < 30 && UsbEject.IsPresent(disk.Path); wait++) System.Threading.Thread.Sleep(100);
+                    if (UsbEject.IsPresent(disk.Path)) throw new IOException("Çıkarma istendi ancak aygıt hâlâ bağlı görünüyor. Fişi çekmeyin.");
+                    return;
+                }
+            }
+            finally
+            {
+                // Çıkarılamadıysa disk çevrimdışı bırakılmaz.
+                if (offline && !ejected)
+                    try { using (SafeFileHandle handle = Open(disk, true)) SetOffline(handle, false); }
+                    catch (Exception ex) { offlineError += " Disk yeniden çevrimiçi yapılamadı: " + ex.Message; }
+            }
+            throw new DriveInUseException((force ? "Zorla çıkarma da başarısız oldu; Windows aygıtı bırakmıyor. Fişi çekmeyin." : "Sürücü kullanımda; açık dosya veya pencere var.") + " " + veto + offlineError) { Blockers = Blockers.Find(device, started, disk.Volumes) };
+        }
+        // Yalnız kullanıcı onayıyla: bekleyen veri yazılır, birim açık dosyalara rağmen ayrılır, disk salt okunur geri bağlanır.
+        // Çevrimdışı adımı, ayrılan birimin başka programlarca yazılabilir olarak yeniden bağlanmasını önler.
+        public void ForceReadOnly(DiskInfo disk)
+        {
+#if KERNEL_GATE
+            SetReadOnly(disk, true);
+#else
+            string last = null;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                if (attempt > 0) System.Threading.Thread.Sleep(500);
+                bool offline = false;
+                using (SafeFileHandle handle = Open(disk, true))
+                {
+                    try
+                    {
+                        // Yarım korumada disk kilitli, dosya sistemi yazılabilirdir; önbellek ancak kilit açılınca yazılabilir.
+                        SetAttribute(handle, false); disk.Writable = true;
+                        ForceDismount(disk);
+                        try { SetOffline(handle, true); offline = true; WaitVolumesGone(disk); }
+                        catch (Exception ex) { last = "Çevrimdışı: " + ex.Message; } // çıkarılabilir ortamda desteklenmeyebilir
+                    }
+                    finally
+                    {
+                        try { SetAttribute(handle, true); }
+                        finally { if (offline) SetOffline(handle, false); }
+                    }
+                }
+                for (int wait = 0; wait < 50; wait++)
+                {
+                    ProbeFileSystems(disk);
+                    if (disk.VolumeStates.All(v => v.Error == null)) break;
+                    System.Threading.Thread.Sleep(100);
+                }
+                if (disk.FileSystemReadOnly == true) return;
+            }
+            throw new DriveInUseException("Zorla koruma da tamamlanamadı; bu sürücüye veri yazmayın. " + last);
+#endif
+        }
+        private static void SetOffline(SafeFileHandle handle, bool value)
+        {
+            // SET_DISK_ATTRIBUTES, Persist = FALSE, yalnız OFFLINE (1) biti; salt okunur biti değişmez.
+            byte[] input = new byte[40]; Buffer.BlockCopy(BitConverter.GetBytes(40U), 0, input, 0, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes(value ? 1UL : 0UL), 0, input, 8, 8);
+            Buffer.BlockCopy(BitConverter.GetBytes(1UL), 0, input, 16, 8);
+            Ioctl(handle, 0x7c0f4, input, 0);
+            byte[] check = Ioctl(handle, 0x700f0, null, 16);
+            if (((BitConverter.ToUInt64(check, 8) & 1) != 0) != value) throw new IOException("Disk özniteliği geri okuma doğrulaması başarısız.");
+        }
+        private static void WaitVolumesGone(DiskInfo disk)
+        {
+            for (int wait = 0; wait < 30; wait++)
+            {
+                bool any = false;
+                foreach (string path in disk.VolumePaths ?? new List<string>())
+                    using (SafeFileHandle volume = CreateFile(path.TrimEnd('\\'), 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) any |= !volume.IsInvalid;
+                if (!any) return;
+                System.Threading.Thread.Sleep(100);
+            }
+        }
+        private static void ForceDismount(DiskInfo disk)
+        {
+            if (disk.HasPartitions && (disk.VolumePaths == null || disk.VolumePaths.Count == 0)) throw new IOException("Disk birimleri çözümlenemedi; zorla işlem yapılmadı.");
+            foreach (string path in disk.VolumePaths ?? new List<string>())
+                using (SafeFileHandle volume = CreateFile(path.TrimEnd('\\'), 0xc0000000U, 3, IntPtr.Zero, 3, 0, IntPtr.Zero))
+                {
+                    if (volume.IsInvalid) { int error = Marshal.GetLastWin32Error(); throw new Win32Exception(error, "Birim açılamadı: " + path); }
+                    byte[] extents = Ioctl(volume, 0x560000, null, 32);
+                    if (BitConverter.ToUInt32(extents, 0) != 1 || BitConverter.ToInt32(extents, 8) != disk.Number) throw new IOException("Birim seçilen tek diske ait değil; zorla işlem yapılmadı.");
+                    // Salt okunur diskte yazılacak önbellek yoktur; yazılabilir diskte yazılamayan veri varken birim ayrılmaz.
+                    if (!FlushFileBuffers(volume) && disk.Writable != false)
+                    { int error = Marshal.GetLastWin32Error(); throw new Win32Exception(error, "Önbellek diske yazılamadı; zorla işlem durduruldu: " + new Win32Exception(error).Message); }
+                    uint returned; DeviceIoControl(volume, 0x90018, null, 0, null, 0, out returned, IntPtr.Zero); // kilit alınabilirse alınır
+                    Ioctl(volume, 0x90020, null, 0); // FSCTL_DISMOUNT_VOLUME: açık tanıtıcılar geçersiz olur
+                }
         }
         private static void SetAttribute(SafeFileHandle handle, bool value)
         {
@@ -212,6 +328,8 @@ namespace WriteProtect
         }
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool GetVolumeInformation(string root, StringBuilder label, uint labelLength, out uint serial, out uint maximumComponentLength, out uint flags, StringBuilder fileSystem, uint fileSystemLength);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool FlushFileBuffers(SafeFileHandle handle);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)]

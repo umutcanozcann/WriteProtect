@@ -1,4 +1,28 @@
-# WriteProtect 1.3.1
+# WriteProtect 1.4.5
+
+Uygulama ve kurulum exe'sine simge eklendi (`assets/app.ico`); önceki sürümlerde exe içinde simge olmadığı için görev çubuğunda görünmüyordu. Servis mantığı 1.4.4 ile aynıdır.
+
+## WriteProtect 1.4.4
+
+1.4.3 Türkçe Windows'ta kuruldu. Orada açılışta kullanımda olan üç USB disk "KORUMA TAMAMLANMADI" durumunda kaldı ve servis, başka bir disk sorunluyken hiçbir diske izin vermediği için Güvenilir yap / Koruma KAPA da reddedildi. 1.4.4: izin yalnız genel hatalarda (politika, güven kaydı, sahiplik, tarama) engellenir; kullanımdaki diske onayla zorla koruma (`onforce`) eklendi. Sahte depolamayla sınandı. **Zorla koruma gerçek diskte henüz denenmedi.**
+
+## WriteProtect 1.4.3
+
+1.3.1–1.4.2 kurulumu, Windows bölge biçimi Türkçe olan bilgisayarda "Geçersiz paket manifesti" ile duruyordu: `Install.ps1` dosya adlarını harf duyarsız eşleştiriyordu ve tr-TR kültüründe büyük I harfi `[A-Za-z]` ile eşleşmiyordu. Eşleştirme harf duyarlı yapıldı; `Test.ps1` manifest denetimini ve C# testlerini artık hem tr-TR hem en-US kültüründe çalıştırır.
+
+## WriteProtect 1.4.2
+
+1.4.1 denemesinde güvenli çıkarma isteği yavaş yanıt veren WD Elements 2667'de 54 saniye sürdü; 30 saniyelik kanal sınırı aşıldığı için arayüz "Servis bağlı değil" gösterdi. 1.4.2 çıkarmayı servis kilidi dışında arka planda yürütür, istemci sonucu sorar; bu sırada öteki disklerin koruması sürer. 1.4.2 ile WD Elements 2667 (E:) kullanımdayken zorla çıkarıldı (22.12.2026 19:34:20–19:34:50); aygıt CM_PROB_HELD_FOR_EJECT durumuna geçti, öteki disk etkilenmedi. Yeniden takma sonrası durum henüz denenmedi.
+
+## WriteProtect 1.4.1
+
+1.4.0 gerçek bir USB diskte (WD Elements 2667) denendi: güvenli çıkarma, disk kullanımda olduğu için doğru biçimde reddedildi; zorla çıkarma iki kez başarısız oldu. Windows olay 225: Explorer ve System (PID 4) birimi tutuyordu. 1.4.1 zorla çıkarmada diski kalıcı olmayan biçimde çevrimdışı alır, çıkaramazsa geri çevrimiçi yapar. **Bu düzeltme gerçek diskte henüz denenmedi.**
+
+## WriteProtect 1.4.0
+
+Eklenen: USB'yi güvenli ve zorla çıkarma (`src/UsbEject.cs`, `eject` / `ejectforce` komutları), pakette `LICENSE`. Komut yetkisi, hedef seçimi, kullanımda / hata ayrımı ve güven kaydının korunması sahte depolamayla sınandı. Gerçek disklerde yalnız USB aygıtı eşleştirmesi salt okunur çalıştırıldı. **Gerçek bir USB sürücüsünde güvenli ya da zorla çıkarma henüz denenmedi.**
+
+## WriteProtect 1.3.1
 
 1.3.1, 1.3 servis mantığını değiştirmez. Eklenenler: Türkçe/İngilizce arayüz (`src/Lang.cs`, kullanıcı başına dil seçimi), İngilizce kılavuz `USAGE.md`, tek dosyalı kurulum exe'si `WriteProtect-1.3.1-Setup.exe`, Windows "Uygulamalar" kaldırma kaydı, `Install.ps1 -Language/-Quiet` ve `Uninstall.ps1 -Quiet`. Kayıt defterinde değer yokken hata veren okumalar düzeltildi. Açılışta ve günde bir GitHub sürüm denetimi (`src/UpdateCheck.cs`): yalnız haber verir, indirmez/kurmaz; `UpdateCheck` = 0 ile kapanır. Ayrıştırma 5 testle sınandı; canlı istek henüz yayın olmayan depoda hatasız 'yeni sürüm yok' döndü.
 

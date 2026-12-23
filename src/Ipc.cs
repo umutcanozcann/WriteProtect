@@ -95,8 +95,12 @@ namespace WriteProtect
             {
                 pipe.Connect(1200);
                 if (!diagnostic) VerifyServer(pipe);
-                PipeServer.WriteFrame(pipe, command);
-                return Json.Decode<Status>(PipeServer.ReadFrame(pipe, 1024 * 1024));
+                try
+                {
+                    PipeServer.WriteFrame(pipe, command);
+                    return Json.Decode<Status>(PipeServer.ReadFrame(pipe, 1024 * 1024));
+                }
+                catch (EndOfStreamException) { throw new IOException("Servis zamanında yanıt vermedi; işlemin sonucu bilinmiyor. Durumu yenileyip kontrol edin."); }
             }
         }
         private static void VerifyServer(NamedPipeClientStream pipe)

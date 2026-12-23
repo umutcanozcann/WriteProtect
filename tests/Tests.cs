@@ -14,9 +14,19 @@ class FakeStorage : IStorage
     public List<DiskInfo> Disks = new List<DiskInfo>();
     public List<string> Writes = new List<string>();
     public bool ThrowScan, ThrowSet, LieWritable, HardwareLock;
+    public string EjectMode; public List<string> Ejects = new List<string>();
+    public void Eject(DiskInfo disk, bool force)
+    {
+        Ejects.Add(disk.Number + ":" + force);
+        if (EjectMode == "stuck" || (EjectMode == "busy" && !force)) throw new DriveInUseException("busy");
+        if (EjectMode == "error") throw new IOException("other disk");
+        Disks.Remove(disk);
+    }
     public List<DiskInfo> Enumerate() { if (ThrowScan) throw new IOException("Scan failed"); return Disks; }
     public void Probe(DiskInfo disk) { disk.Writable = HardwareLock ? false : LieWritable ? true : !disk.ReadOnly; }
-    public void SetReadOnly(DiskInfo disk, bool value) { if (ThrowSet) throw new IOException("Volume lock or set failed"); if (!disk.Eligible) throw new Exception("Unsafe disk mutation"); Writes.Add(disk.Number + ":" + value); disk.ReadOnly = value; disk.FileSystemReadOnly = value; }
+    public HashSet<int> Busy = new HashSet<int>(); public int Forced;
+    public void ForceReadOnly(DiskInfo disk) { Forced++; Busy.Remove(disk.Number); disk.ReadOnly = true; disk.FileSystemReadOnly = true; }
+    public void SetReadOnly(DiskInfo disk, bool value) { if (value && Busy.Contains(disk.Number)) { disk.ReadOnly = true; throw new DriveInUseException("in use"); } if (ThrowSet) throw new IOException("Volume lock or set failed"); if (!disk.Eligible) throw new Exception("Unsafe disk mutation"); Writes.Add(disk.Number + ":" + value); disk.ReadOnly = value; disk.FileSystemReadOnly = value; }
 }
 class FakePolicy : IPolicy
 {
@@ -48,7 +58,7 @@ class Tests
         return new DiskInfo { Number = n, Name = "TEST USB " + n, Serial = "serial" + n, UniqueId = "id" + n, Path = "fake-device-" + n, BusType = 7, SafetyKnown = true, Volumes = ((char)('E' + n)).ToString() + ":", Size = 32UL * 1024 * 1024 * 1024, ReadOnly = ro, FileSystemReadOnly = ro };
     }
     static Engine Engine(FakeStorage s, FakePolicy p, FakeJournal j, ITrustedStore t) { return new Engine(s, p, j, t, (a, b) => { }, () => time, "test"); }
-    static Status Cmd(Engine engine, string verb, DiskInfo disk) { return engine.Command(verb + ":" + disk.CommandId, true); }
+    static Status Cmd(Engine engine, string verb, DiskInfo disk) { string token = disk.CommandId; Status r = engine.Command(verb + ":" + token, true); while (r.Pending) { Thread.Sleep(20); r = engine.Command("ejectresult:" + token, true); } return r; }
     static void Check(bool condition, string message) { if (!condition) throw new Exception("FAIL: " + message); Console.WriteLine("PASS: " + message); passed++; }
     static T Field<T>(object o, string name) { return (T)o.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(o); }
     [STAThread]
@@ -195,6 +205,7 @@ class Tests
                 apply.Invoke(form, new object[] { ui, null }); usbCard = cards.First(c => c.Disk.CommandId == usb.CommandId);
                 Check(cards.Count == ui.Disks.Count && usbCard.Protect.Enabled && usbCard.Trust.Text == "Güveni kaldır", "UI card actions survive refresh");
                 DriveCard system = cards.First(c => !c.Disk.Eligible);
+                Check(usbCard.Eject.Enabled && !system.Eject.Enabled, "UI eject is offered only for eligible drives");
                 Check(!system.ActionsShown && !system.Protect.Enabled && !system.Allow.Enabled && !system.Trust.Enabled, "UI cannot mutate excluded system disk");
                 DiskInfo uiUsb = ui.Disks.First(d => d.CommandId == usb.CommandId); string savedState = uiUsb.State; uiUsb.State = "KORUMA TAMAMLANMADI";
                 apply.Invoke(form, new object[] { ui, null }); usbCard = cards.First(c => c.Disk.CommandId == usb.CommandId);
@@ -216,6 +227,54 @@ class Tests
                 Check(L.Msg("Birim açılamadı: \\\\?\\Volume{x}") == "Volume could not be opened: \\\\?\\Volume{x}", "unknown message parts are kept verbatim");
                 L.Use("tr");
                 Check(usbCard.Trust.Text == "Güveni kaldır" && Field<Label>(form, "headline").Text == "Sürücü denetimi etkin", "switching back to Turkish restores texts");
+            }
+            {
+                var es = new FakeStorage(); var et = new FakeTrust(); var ej = new FakeJournal(); DiskInfo eu = Disk(1, false), en = Disk(2, false), sys = Disk(0, false); sys.IsSystem = true;
+                es.Disks.AddRange(new[] { eu, en, sys }); var ee = Engine(es, new FakePolicy(), ej, et); ee.Tick();
+                Cmd(ee, "trust", eu); string tok = eu.CommandId;
+                Check(!ee.Command("eject:" + tok, false).Ok && !ee.Command("ejectforce:" + tok, false).Ok && es.Ejects.Count == 0, "eject requires administrator");
+                Check(!ee.Command("ejectforce:0", true).Ok && !ee.Command("ejectforce:", true).Ok && es.Ejects.Count == 0 && sys.CommandId == null, "eject cannot target system disk or raw number");
+                es.EjectMode = "busy"; Status er = Cmd(ee, "eject", eu);
+                Check(!er.Ok && er.InUse && es.Ejects.SequenceEqual(new[] { "1:False" }) && es.Disks.Contains(eu), "busy drive: safe eject reports in-use and never forces by itself");
+                Check(eu.Trusted && !eu.ReadOnly && eu.CommandId == tok && en.ReadOnly, "failed eject keeps trust, write permission and token unchanged");
+                es.EjectMode = "error"; er = Cmd(ee, "ejectforce", eu);
+                Check(!er.Ok && !er.InUse && es.Disks.Contains(eu), "non-busy eject error does not offer force");
+                es.EjectMode = "busy"; er = Cmd(ee, "ejectforce", eu);
+                Check(er.Ok && !es.Disks.Contains(eu) && es.Disks.Contains(en) && en.ReadOnly && et.Devices.Count == 1, "force eject removes only the selected drive and keeps its trust record");
+                Check(!ee.Command("eject:" + tok, true).Ok, "ejected drive token is no longer valid");
+                es.EjectMode = null; string enKey = en.Key; Check(ej.Keys.Contains(enKey) && Cmd(ee, "eject", en).Ok && !ej.Keys.Contains(enKey), "safe eject clears lock ownership of the removed drive");
+            }
+            {
+                var qs = new FakeStorage(); DiskInfo q1 = Disk(1, true), q2 = Disk(2, true); qs.Disks.AddRange(new[] { q1, q2 });
+                var qe = Engine(qs, new FakePolicy(), new FakeJournal(), new FakeTrust()); qe.Tick(); Action work = null; qe.RunEject = a => work = a;
+                string qt = q1.CommandId; Status st = qe.Command("eject:" + qt, true);
+                Check(st.Ok && st.Pending && qe.Command("ejectresult:" + qt, true).Pending && !qe.Command("ejectresult:" + qt, false).Ok, "slow eject returns at once and is polled");
+                DiskInfo q3 = Disk(3, false); qs.Disks.Add(q3); q1.ReadOnly = false; qs.Writes.Clear(); qe.Tick();
+                Check(q3.ReadOnly && qs.Writes.SequenceEqual(new[] { "3:True" }) && q1.State == "ÇIKARILIYOR" && qe.Snapshot().Healthy, "new drive is protected during eject; ejecting drive is not touched");
+                Check(!qe.Command("off:" + qt, true).Ok && !qe.Command("eject:" + q2.CommandId, true).Ok, "commands on ejecting drive and a second eject are refused");
+                qs.EjectMode = "busy"; work(); st = qe.Command("ejectresult:" + qt, true);
+                Check(!st.Ok && st.InUse && !st.Pending && q1.ReadOnly && q1.State == "KORUMA AÇIK", "protection resumes after a failed eject");
+            }
+            {
+                var bs = new FakeStorage(); var bt = new FakeTrust(); DiskInfo b1 = Disk(1, false), b2 = Disk(2, false), b3 = Disk(3, false); bs.Disks.AddRange(new[] { b1, b2, b3 }); foreach (int n in new[] { 1, 2, 3 }) bs.Busy.Add(n);
+                var bp = new FakePolicy(); var be = Engine(bs, bp, new FakeJournal(), bt); be.Tick(); Status bst = be.Snapshot();
+                Check(!bst.Healthy && bst.GlobalError == null && bst.Disks.All(d => d.InUse && d.State == "KORUMA TAMAMLANMADI"), "drives busy at startup are reported in use, never protected");
+                Check(Cmd(be, "trust", b1).Ok && b1.Trusted && !b1.ReadOnly && !be.Snapshot().Healthy && b2.ReadOnly, "busy neighbours do not block trusting a drive");
+                Check(Cmd(be, "off", b2).Ok && !b2.ReadOnly && b3.State == "KORUMA TAMAMLANMADI", "busy neighbours do not block OFF");
+                Status on = Cmd(be, "on", b3); Check(!on.Ok && on.InUse && bs.Forced == 0, "ON on a busy drive reports in-use and never forces by itself");
+                Check(!be.Command("onforce:" + b3.CommandId, false).Ok && bs.Forced == 0, "forced protection requires administrator");
+                Check(Cmd(be, "onforce", b3).Ok && bs.Forced == 1 && b3.State == "KORUMA AÇIK" && !b1.ReadOnly && !b2.ReadOnly && be.Snapshot().Healthy, "forced protection completes only the selected drive");
+                bs.Busy.Add(2); Cmd(be, "on", b2); bp.Active = true;
+                Check(!Cmd(be, "off", b2).Ok, "global policy conflict still blocks grants"); bp.Active = false;
+            }
+            {
+                var bl = new List<Blocker>(); string dev = "USB\\VID_1&PID_2\\A";
+                Blockers.Add(bl, 11, "\\Device\\HarddiskVolume3\\Windows\\explorer.exe", dev, dev); Blockers.Add(bl, 11, "x\\explorer.exe", dev, dev);
+                Blockers.Add(bl, 12, "other.exe", "USB\\VID_9&PID_9\\B", dev); Blockers.Add(bl, 4, "System", dev.ToLowerInvariant(), dev); bl[1].Shares = new List<string> { "E" };
+                Check(bl.Count == 2 && bl[0].Name == "explorer.exe", "blocking programs: only this device, no duplicates");
+                string tr = Blockers.Describe(bl); L.Use("en"); string en2 = Blockers.Describe(bl); L.Use("tr");
+                Check(tr.Contains("Windows Gezgini (explorer.exe), PID 11") && tr.Contains("Olası neden: ağ paylaşımı (E)") && en2.Contains("File Explorer") && en2.Contains("network share (E)"), "blocking programs shown with PID and share in both languages");
+                Check(Blockers.Describe(null).Contains("bulunamadı"), "unknown blocker is stated, not guessed");
             }
             {
                 string repo = UpdateCheck.DefaultRepo; Version cur = new Version(1, 3, 1, 0);

@@ -1,4 +1,4 @@
-# WriteProtect 1.3.1
+# WriteProtect 1.4.5
 
 **Yükseltme öncesi** Açık işleri bitirin. 1.2 güven kayıtlarında Windows UniqueId alanı yoktur. Bu kayıtlar listede saklanır ancak yeniden “Güvenilir yap” seçilene kadar bağlı uygun USB diskler korumaya alınır. Manuel AÇ aynı Windows açılışında yeniden takma ve servis yeniden başlatma sonrasında da geçerlidir. KAPA ile açıkça kaldırılabilir.
 
@@ -36,6 +36,16 @@ Süreli izin yoktur. Bir disk için verilen yazma izni diğer disklerin korumas�
 Kurulum: `%ProgramFiles%\WriteProtect`. Servis: `WriteProtectGuard`. Pencereyi kapatmak tepsiye küçültür; arayüzden çıkmak servisi durdurmaz. Ayar değişiklikleri yönetici UAC onayı ister. Ürün Windows **Uygulamalar** (Yüklü uygulamalar) listesinde görünür ve oradan kaldırılabilir.
 
 Güvenilir kayıt `%ProgramData%\WriteProtectGuard\trusted.json` dosyasındadır. Bilgisayar ve servis yeniden başlatmalarında korunur. Normal diskin elle KAPA seçimi yalnızca mevcut servis/aygıt bağlantısı içindir; servis yeniden başlarsa yeniden korumalı başlar.
+
+## "Sürücü kullanımda" uyarısı
+
+Açık dosyası olan sürücü güvenle salt okunur bağlanamaz ve **KORUMA TAMAMLANMADI** görünür. Bu durumda disk kilitli, dosya sistemi hâlâ yazılabilir görünebilir; uyarı kalkana kadar o sürücüye veri yazmayın. Kendi diskinizse **Güvenilir yap**'a basın: yazılabilir olur ve uyarı kalkar. Salt okunur olmasını istiyorsanız **Koruma AÇ**'a basın; sürücü hâlâ kullanımdaysa zorla koruma için onay sorulur. Zorla koruma bekleyen veriyi diske yazar, açık dosyaları kapatır, sürücüyü kısa süre çevrimdışı alıp salt okunur geri bağlar.
+
+## USB'yi çıkarma ve zorla çıkarma
+
+Sürücü kartındaki **⏏ Çıkar** önce Windows'tan güvenli çıkarma ister; açık dosya varsa hiçbir şey kapatılmaz. Sürücü kullanımdaysa zorla çıkarma için onay sorulur (varsayılan yanıt Hayır); pencerede engelleyen programların adı ve PID'si yazar. Engelleyen **System** ise diskteki ağ paylaşımları olası neden olarak gösterilir. Tepsi menüsünde her disk için **USB'yi çıkar** ve **USB'yi zorla çıkar…** bulunur.
+
+Zorla çıkarma önbelleği diske yazar, birimleri açık dosyalara rağmen ayırır, diski geçici olarak çevrimdışı alır ve aygıtı çıkarır (yeniden takınca normal açılır; çıkarılamazsa disk geri çevrimiçi yapılır). Diskte ağ paylaşımı varsa ona bağlı bilgisayarların erişimi de kesilir. Programlarda kaydedilmemiş değişiklikler kaybolur, süren kopyalama yarım kalır. Önbellek yazılamazsa ya da Windows aygıtı yine bırakmazsa işlem başarısız gösterilir; bu durumda fişi çekmeyin. Aynı USB aygıtında (ör. iki yuvalı kutu) başka disk varsa işlem yapılmaz. Sistem ve dahili diskler çıkarılamaz. Güven kaydı değişmez. Çıkarılan sürücüyü yeniden kullanmak için fişini çıkarıp takın.
 
 ## Sürücü kimliği ve kapsam
 

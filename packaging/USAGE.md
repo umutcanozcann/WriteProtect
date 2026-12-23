@@ -1,4 +1,4 @@
-# WriteProtect 1.3.1
+# WriteProtect 1.4.5
 
 **Before upgrading** Finish open work. Trust records from 1.2 have no Windows UniqueId field. They stay in the list, but until you choose “Trust drive” again, eligible connected USB disks are put under protection. A manual ON stays in effect after re-plugging and after a service restart within the same Windows boot. You can explicitly remove it with OFF.
 
@@ -36,6 +36,16 @@ There is no timed permission. Write access granted to one disk does not change t
 Installation: `%ProgramFiles%\WriteProtect`. Service: `WriteProtectGuard`. Closing the window minimizes it to the tray; exiting the interface does not stop the service. Setting changes require an administrator UAC approval. The product appears in Windows **Apps** (Installed apps) and can be removed from there.
 
 The trust records are in `%ProgramData%\WriteProtectGuard\trusted.json`. They survive computer and service restarts. A manual OFF on a normal disk applies only to the current service/device connection; if the service restarts, the disk starts protected again.
+
+## "Drive in use" warning
+
+A drive with open files cannot be safely remounted read-only and shows **PROTECTION INCOMPLETE**. In this state the disk is locked while the file system may still look writable; do not write data to it until the warning clears. If it is your own drive, press **Trust drive**: it becomes writable and the warning clears. To make it read-only, press **Protection ON**; if the drive is still in use, you are asked before protection is forced. Forced protection writes pending data to the disk, closes open files, takes the drive offline briefly and remounts it read-only.
+
+## Eject and force eject
+
+**⏏ Eject** on the drive card first asks Windows for a safe eject; if a file is open, nothing is closed. If the drive is in use, you are asked before it is forced (the default answer is No); the window lists the blocking programs with their PID. If the blocker is **System**, network shares on the disk are shown as a possible cause. The tray menu has **Eject USB** and **Force eject USB…** for each disk.
+
+Force eject writes cached data to the disk, dismounts the volumes despite open files, takes the disk offline temporarily and ejects the device (it opens normally when reconnected; if ejecting fails, the disk is brought back online). If the disk has a network share, computers connected to it also lose access. Unsaved changes in programs are lost and a copy in progress is left incomplete. If cached data cannot be written, or Windows still will not release the device, the operation is shown as failed; do not unplug the drive in that case. If another disk is attached to the same USB device (for example a dual-bay enclosure), nothing is done. System and internal disks cannot be ejected. The trust record does not change. To use an ejected drive again, unplug and reconnect it.
 
 ## Drive identity and scope
 
