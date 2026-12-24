@@ -18,16 +18,17 @@ foreach ($file in @('Install.ps1','Uninstall.ps1','Verify-Service.ps1','Kur.cmd'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'VALIDATION.md') -Destination $dist -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LICENSE') -Destination $dist -Force
 $manifest = Get-ChildItem -LiteralPath $dist -File | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
-$manifest | Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Encoding ASCII
+# LF satır sonu: sha256sum -c Linux ve Git Bash'te de çalışsın.
+[IO.File]::WriteAllText((Join-Path $dist 'SHA256SUMS.txt'), (($manifest -join "`n") + "`n"), [Text.Encoding]::ASCII)
 Write-Output "Paket hazır: $dist"
 
 # Tek dosyalı kurulum exe'si: dist içeriği gömülür; Install.ps1 kurulumda SHA256SUMS ile doğrular.
 $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $releases = Join-Path $PSScriptRoot 'releases'
 New-Item -ItemType Directory -Path $releases -Force | Out-Null
-$setupExe = Join-Path $releases 'WriteProtect-1.4.5-Setup.exe'
+$setupExe = Join-Path $releases 'WriteProtect-3.0.1-Setup.exe'
 $resources = Get-ChildItem -LiteralPath $dist -File | Sort-Object Name | ForEach-Object { '/resource:{0},payload/{1}' -f $_.FullName, $_.Name }
 & $csc /nologo /target:winexe /platform:x64 /langversion:5 /optimize+ /debug- "/out:$setupExe" "/win32manifest:$(Join-Path $PSScriptRoot 'setup\setup.manifest')" "/win32icon:$(Join-Path $PSScriptRoot 'assets\app.ico')" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Core.dll @resources (Join-Path $PSScriptRoot 'setup\Setup.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Kurulum exe derlemesi başarısız.' }
-'{0}  {1}' -f (Get-FileHash -LiteralPath $setupExe -Algorithm SHA256).Hash, (Split-Path $setupExe -Leaf) | Set-Content -LiteralPath "$setupExe.sha256" -Encoding ASCII
+[IO.File]::WriteAllText("$setupExe.sha256", ('{0}  {1}' -f (Get-FileHash -LiteralPath $setupExe -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path $setupExe -Leaf)) + "`n", [Text.Encoding]::ASCII)
 Write-Output "Kurulum exe'si hazır: $setupExe"

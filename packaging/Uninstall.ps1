@@ -18,6 +18,9 @@ try {
     if (-not $service) { throw (M 'WriteProtectGuard servisi kurulu değil.' 'The WriteProtectGuard service is not installed.') }
     if ($service.PathName -ne ('"{0}" --service' -f $exe)) { throw (M 'Servis yolu beklenen kurulum yoluyla uyuşmuyor.' 'The service path does not match the expected installation path.') }
     if ($service.State -ne 'Stopped') { Stop-Service WriteProtectGuard; (Get-Service WriteProtectGuard).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30)) }
+    # Yeni USB kalkanı servissiz bırakılamaz: ilke kaldırılır, devralınan diskler orijinal sürücüsüne döner.
+    $shield = Start-Process -FilePath $exe -ArgumentList '--shield-off' -WindowStyle Hidden -Wait -PassThru
+    if ($shield.ExitCode -ne 0) { throw (M 'USB kalkanı kapatılamadı. Servis ve kayıtlar kaldırılmadı.' 'The USB shield could not be turned off. The service and records were not removed.') }
     if (-not $KeepProtection) {
         $restore = Start-Process -FilePath $exe -ArgumentList '--restore' -WindowStyle Hidden -Wait -PassThru
         if ($restore.ExitCode -ne 0) { throw (M 'Eski koruma ayarları geri yüklenemedi. Servis ve kayıtlar kaldırılmadı.' 'The previous protection settings could not be restored. The service and records were not removed.') }

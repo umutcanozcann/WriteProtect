@@ -6,7 +6,7 @@
 
 WriteProtect has two parts: a Windows service (`WriteProtectGuard`) that runs in the background, and a system tray application in the user session. The interface is in English and Turkish.
 
-> **Not a hardware forensic write blocker.** WriteProtect is not a kernel filter driver. A new disk is protected after the service detects it, so there is no zero-write guarantee for the moment of first connection, for disks plugged in while the service is stopped, or before the service starts at Windows startup.
+> **Not a hardware forensic write blocker.** WriteProtect is not a kernel filter driver. A new disk is protected after the service detects it, so there is no zero-write guarantee for the moment of first connection, for disks plugged in while the service is stopped, or before the service starts at Windows startup. The optional [USB shield](#new-usb-shield-experimental) narrows this gap, but it is experimental and does not replace a hardware write blocker either.
 
 ## Download
 
@@ -21,7 +21,7 @@ Get the latest build from [Releases](https://github.com/umutcanozcann/WriteProte
 The executables are not code-signed, so Windows SmartScreen may warn. Check the download against `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\WriteProtect-1.4.5-Setup.exe -Algorithm SHA256
+Get-FileHash .\WriteProtect-3.0.1-Setup.exe -Algorithm SHA256
 ```
 
 **Use 1.4.5 or later.** Version 1.3.1 cannot be installed on Windows with a Turkish regional format ("Invalid package manifest").
@@ -46,6 +46,19 @@ Requirements: Windows 10 or 11 x64 and .NET Framework 4.8 (included in current W
 * **Drive identity:** trust is not stored by drive letter. Windows UniqueId, serial number, model and capacity are checked together. A disk with an insufficient serial number cannot be trusted. This is not cryptographic device authentication.
 * **Mechanism:** the service listens to Windows device events, sets the read-only disk attribute with `IOCTL_DISK_SET_DISK_ATTRIBUTES` and reads it back together with `IOCTL_DISK_IS_WRITABLE`. It does not write files or format disks. Only a forced action, which you approve, takes a disk offline temporarily.
 
+## New USB shield (experimental)
+
+Off by default; turn it on with the **USB shield** button in the header.
+
+![USB shield and daily test settings](docs/img/shield-settings-en.png)
+
+* While the shield is on, Windows installs no driver for a USB storage device connected for the first time, so no disk command reaches it until you decide. Devices already known to the computer are not affected.
+* **Use original driver** opens the disk at full speed. Windows may write to it before protection takes effect; do not allow this for an evidence disk.
+* **Open read-only** presents the disk as "HopeTech Protected Device - …" and passes only read and identification commands to it. It needs two separate third-party programs that are **not included**: [usbipd-win](https://github.com/dorssel/usbipd-win) and [usbip-win2](https://github.com/vadimgrn/usbip-win2). Blocking alone needs neither. A disk opened this way runs slower.
+* **Daily self test** (needs usbip-win2): once a day the service connects a virtual USB disk, counts the commands that reach it and shows the result. Real disks are not touched.
+* The shield uses Windows' device installation policy. A program with administrator rights can remove it, and it does not turn on if an organization already set such a policy.
+* **Tested** on Windows 11 with virtual disks and one real USB flash drive (SanDisk, 16 GB): all 16 low-level write commands sent to it, bypassing the file system, were refused. Multi-slot card readers, UASP disks, 4K-sector disks and disks over 2 TB have not been tested. Details: [`VALIDATION.md`](VALIDATION.md).
+
 ## Eject and drives in use
 
 * **Eject** asks Windows for a safe eject first; no open file is closed. If the drive is in use, WriteProtect asks before it forces the eject, and lists the blocking programs with their PID when Windows recorded them.
@@ -57,7 +70,7 @@ Full usage notes ship with the program: [`packaging/USAGE.md`](packaging/USAGE.m
 
 ## Update check
 
-At every start and once a day, the tray application reads the latest release of this repository from GitHub's public API. If a newer version exists, it shows a notice and a button that opens the release page. It never downloads or installs anything by itself, and it sends no user or disk information. To turn it off, set `UpdateCheck` = 0 (DWORD) under `HKLM\SOFTWARE\WriteProtectGuard`.
+At every start and once a day, the tray application reads the latest release of this repository from GitHub's public API. If a newer version exists, it shows what changed and a button that opens the release page. It never downloads or installs anything by itself, and it sends no user or disk information. To turn it off, set `UpdateCheck` = 0 (DWORD) under `HKLM\SOFTWARE\WriteProtectGuard`.
 
 ## Files and logs
 
@@ -78,7 +91,7 @@ Needs Visual Studio Build Tools (MSBuild) and the .NET Framework 4.8 targeting p
 ## Repository layout
 
 ```
-src/         service, tray application, USB eject, update check (C#)
+src/         service, tray application, USB shield, USB eject, update check (C#)
 assets/      application icon
 setup/       single-file installer
 packaging/   install/uninstall scripts and usage notes
@@ -88,5 +101,7 @@ tests/       C# tests
 ## License
 
 Proprietary, all rights reserved. The source code is published so that it can be read and reviewed; see [LICENSE](LICENSE). Official builds are available from the Releases page and from [hopetech.tr](https://hopetech.tr).
+
+usbipd-win and usbip-win2 are separate third-party projects under their own licenses; WriteProtect neither includes nor links to them; it only runs their command-line tools if you have installed them yourself.
 
 Windows is a trademark of the Microsoft group of companies. WriteProtect is an independent project and is not affiliated with Microsoft.

@@ -14,9 +14,9 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("WriteProtect Setup")]
 [assembly: AssemblyProduct("WriteProtect")]
-[assembly: AssemblyDescription("WriteProtect 1.4.5 kurulum programı / installer")]
-[assembly: AssemblyVersion("1.4.5.0")]
-[assembly: AssemblyFileVersion("1.4.5.0")]
+[assembly: AssemblyDescription("WriteProtect 3.0.1 kurulum programı / installer")]
+[assembly: AssemblyVersion("3.0.1.0")]
+[assembly: AssemblyFileVersion("3.0.1.0")]
 
 namespace WriteProtect.Setup
 {
@@ -25,7 +25,7 @@ namespace WriteProtect.Setup
     // Kullanım: WriteProtect-Setup.exe [--lang tr|en] [--quiet] [--no-launch]
     public static class Program
     {
-        public const string Version = "1.4.5";
+        public const string Version = "3.0.1";
         [STAThread]
         public static int Main(string[] args)
         {

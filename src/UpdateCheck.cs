@@ -13,7 +13,7 @@ namespace WriteProtect
     // Depo değiştirme: HKLM\SOFTWARE\WriteProtectGuard\UpdateRepo = "sahip/depo".
     public class UpdateInfo
     {
-        public Version Version; public string Tag; public string Url; public string Name;
+        public Version Version; public string Tag; public string Url; public string Name; public string Notes;
     }
 
     public static class UpdateCheck
@@ -92,7 +92,7 @@ namespace WriteProtect
             string url = Text(release, "html_url");
             string expected = "https://github.com/" + repo + "/releases/";
             if (url == null || !url.StartsWith(expected, StringComparison.OrdinalIgnoreCase)) url = "https://github.com/" + repo + "/releases/latest";
-            return new UpdateInfo { Version = version, Tag = tag, Url = url, Name = Text(release, "name") };
+            return new UpdateInfo { Version = version, Tag = tag, Url = url, Name = Text(release, "name"), Notes = Text(release, "body") };
         }
         public static Version ParseVersion(string tag)
         {

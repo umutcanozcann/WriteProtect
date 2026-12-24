@@ -30,6 +30,8 @@ namespace WriteProtect
         public List<string> VolumePaths { get; set; }
         public bool HasPartitions { get; set; }
         public bool? FileSystemReadOnly { get; set; }
+        // Dosya sistemi yalnız BitLocker kilidi yüzünden okunamıyor; kilitsiz birimlerin hepsi yazılabilir.
+        public bool WaitingUnlock { get; set; }
         public string FileSystemError { get; set; }
         public List<VolumeState> VolumeStates { get; set; }
         public string State { get; set; }
@@ -38,6 +40,7 @@ namespace WriteProtect
         public string CommandId { get; set; }
         public bool Trusted { get; set; }
         public bool CanTrust { get; set; }
+        public string ShieldId { get; set; }
         public bool DesiredReadOnly { get; set; }
         public string TrustId
         {
@@ -56,6 +59,7 @@ namespace WriteProtect
     {
         public string Path { get; set; }
         public string FileSystem { get; set; }
+        public bool Locked { get; set; }
         public bool? ReadOnly { get; set; }
         public string Error { get; set; }
     }
@@ -65,6 +69,7 @@ namespace WriteProtect
         public string Message { get; set; }
         public bool InUse { get; set; }
         public bool Pending { get; set; }
+        public ShieldInfo Shield { get; set; }
         public List<Blocker> Blockers { get; set; }
         public bool PolicyEnabled { get; set; }
         public bool Healthy { get; set; }
@@ -156,6 +161,7 @@ namespace WriteProtect
     }
     public class Engine
     {
+        public const string UnlockState = "KİLİT AÇILMASI BEKLENİYOR";
         private readonly object gate = new object();
         private readonly IStorage storage;
         private readonly IPolicy policy;
@@ -167,6 +173,7 @@ namespace WriteProtect
         private List<TrustedDevice> trusted;
         private readonly string trustError;
         private bool policyPrepared;
+        public Shield Shield;
         private class Connection { public string Id = Guid.NewGuid().ToString("N"); public string Path; public bool? Override; }
         private readonly Dictionary<string, Connection> connections = new Dictionary<string, Connection>();
         private readonly ConcurrentQueue<string> removed = new ConcurrentQueue<string>();
@@ -199,7 +206,7 @@ namespace WriteProtect
             catch (Exception ex) { trusted = new List<TrustedDevice>(); trustError = "Güvenilir listesi okunamadı; tüm yeni diskler korunur. " + ex.Message; }
         }
         public void NotifyRemoved(string path) { if (!string.IsNullOrEmpty(path)) removed.Enqueue(path); }
-        public Status Snapshot() { lock (gate) { return Json.Decode<Status>(Json.Encode(status)); } }
+        public Status Snapshot() { lock (gate) { Status copy = Json.Decode<Status>(Json.Encode(status)); if (Shield != null) copy.Shield = Shield.Snapshot(); return copy; } }
         public Status Command(string command, bool admin)
         {
             lock (gate)
@@ -207,6 +214,16 @@ namespace WriteProtect
                 if (command == "status") return Snapshot();
                 if (!admin) return new Status { Ok = false, Message = "Bu işlem yönetici onayı gerektirir." };
                 string[] parts = (command ?? "").Split(':');
+                if (Shield != null && parts.Length == 2)
+                {
+                    if (parts[0] == "take")
+                    {
+                        DiskInfo open = status.Disks.FirstOrDefault(d => d.CommandId == parts[1] && d.Eligible && d.ShieldId == null);
+                        if (open == null || open.State != "KORUMA AÇIK") return Failure("Önce bu diskte Koruma AÇ'a basın.");
+                        return Shield.TakeOpenDisk(open.Path);
+                    }
+                    Status shield = Shield.Command(parts[0], parts[1]); if (shield != null) return shield;
+                }
                 if (parts.Length != 2 || !new[] { "on", "off", "trust", "untrust", "forget", "eject", "ejectforce", "ejectresult", "onforce" }.Contains(parts[0])) return Failure("Geçersiz komut.");
                 if (parts[0] == "eject" || parts[0] == "ejectforce") return StartEject(parts[1], parts[0] == "ejectforce", false);
                 if (parts[0] == "onforce") return StartEject(parts[1], true, true);
@@ -214,6 +231,7 @@ namespace WriteProtect
                 string verb = parts[0], token = parts[1];
                 bool grant = verb == "off" || verb == "trust";
                 if (job != null && !job.Done && job.Token == token) return Failure("Çıkarma sürüyor.");
+                if (parts[0] != "forget" && status.Disks.Any(d => d.CommandId == token && d.ShieldId != null)) return Failure("Bu disk salt okunur kalkanda. Yazmak için önce orijinal sürücüyle açın.");
                 Connection pending = null;
                 List<TrustedDevice> previousRules = null;
                 try
@@ -254,7 +272,7 @@ namespace WriteProtect
                     if (verb == "forget" && status.Disks.Any(d => d.TrustId == token && d.Error != null))
                         throw new IOException("Güven kaldırıldı ancak koruma tamamlanamadı.");
                     if (verb != "forget" && (current == null || current.Error != null ||
-                        current.State != (grant ? "KORUMA KAPALI" : "KORUMA AÇIK")))
+                        (current.State != (grant ? "KORUMA KAPALI" : "KORUMA AÇIK") && !(grant && current.State == UnlockState))))
                         throw new IOException("İstenen disk durumu doğrulanamadı. " + (current == null ? status.Error : current.Error));
                     if (grant)
                     {
@@ -396,7 +414,7 @@ namespace WriteProtect
                         if (!disk.Eligible) { connections.Remove(disk.Key); disk.State = "KAPSAM DIŞI"; continue; }
                         Connection connection;
                         if (!connections.TryGetValue(disk.Key, out connection)) { connection = new Connection { Path = disk.Path }; connections.Add(disk.Key, connection); }
-                        disk.CommandId = connection.Id;
+                        disk.CommandId = connection.Id; disk.ShieldId = Shield == null ? null : Shield.IdOf(disk.Path);
                         if (Ejecting(disk)) { disk.State = job.Protect ? "KORUMA UYGULANIYOR" : "ÇIKARILIYOR"; disk.DesiredReadOnly = disk.ReadOnly; continue; }
 #if KERNEL_GATE
                         if (string.IsNullOrEmpty(disk.KernelSession))
@@ -414,7 +432,7 @@ namespace WriteProtect
                         var rule = disk.CanTrust ? trusted.FirstOrDefault(t => t.Id == disk.TrustId && t.UniqueId == disk.UniqueId) : null;
                         if (rule != null && rule.ProtectedBoot == "*" && connection.Override != false) rule = null;
                         disk.Trusted = rule != null;
-                        disk.DesiredReadOnly = denyGrants || (connection.Override ?? (rule == null || rule.ProtectedBoot == "*" || rule.ProtectedBoot == boot));
+                        disk.DesiredReadOnly = denyGrants || disk.ShieldId != null || (connection.Override ?? (rule == null || rule.ProtectedBoot == "*" || rule.ProtectedBoot == boot));
                         try
                         {
 #if KERNEL_GATE
@@ -433,7 +451,8 @@ namespace WriteProtect
                                 throw new IOException("Dosya sistemi yazılabilirliği doğrulanamadı.");
 #else
                             storage.Probe(disk);
-                            if (disk.DesiredReadOnly && (!disk.ReadOnly || disk.FileSystemReadOnly != true))
+                            // Kalkandaki disk zaten aygıt düzeyinde salt okunurdur; ayrıca kilitlenip yeniden bağlanmaz.
+                            if (disk.DesiredReadOnly && disk.ShieldId == null && (!disk.ReadOnly || disk.FileSystemReadOnly != true))
                             {
                                 // Persist ownership BEFORE mutation so crash recovery can safely release our own lock.
                                 if (!disk.ReadOnly) { HashSet<string> next = new HashSet<string>(owned); next.Add(disk.Key); RecordOwnership(next, errors); }
@@ -444,13 +463,17 @@ namespace WriteProtect
                             {
                                 // A per-device OFF or saved trusted rule explicitly authorizes clearing software read-only.
                                 if (!removed.IsEmpty) throw new IOException("Bağlantı değişti.");
-                                if (disk.ReadOnly || disk.FileSystemReadOnly != false) { storage.SetReadOnly(disk, false); storage.Probe(disk); }
+                                // Kilitli birimde yeniden bağlama işe yaramaz; yalnız disk özniteliği gerekiyorsa kaldırılır.
+                                if (disk.ReadOnly || (disk.FileSystemReadOnly != false && !disk.WaitingUnlock)) { storage.SetReadOnly(disk, false); storage.Probe(disk); }
                                 if (disk.ReadOnly) throw new IOException("Disk salt okunur özniteliği kaldırılamadı.");
                                 
                             }
-                            if (disk.DesiredReadOnly && (!disk.ReadOnly || disk.Writable != false || disk.FileSystemReadOnly != true))
+                            if (disk.DesiredReadOnly && ((!disk.ReadOnly && disk.ShieldId == null) || disk.Writable != false || disk.FileSystemReadOnly != true))
                                 throw new IOException("Koruma tamamlanmadı: fiziksel disk VE bağlı dosya sistemleri salt okunur olarak doğrulanmalı. " + disk.FileSystemError);
-                            if (!disk.DesiredReadOnly && (!removed.IsEmpty || disk.Writable != true || disk.FileSystemReadOnly != false || policyEnabled)) throw new IOException("Yazma izni istendi ancak aygıt / dosya sistemi / Windows politikası yazmayı engelliyor veya doğrulanamıyor.");
+                            // Açılışta BitLocker kilidi açılmadan önce dosya sistemi doğrulanamaz. Bu geçicidir: kalıcı koruma
+                            // kararı (Override) verilmez, kilit açılınca sonraki tarama durumu yeniden doğrular.
+                            bool waiting = !disk.DesiredReadOnly && disk.WaitingUnlock && removed.IsEmpty && disk.Writable == true && !policyEnabled;
+                            if (!disk.DesiredReadOnly && !waiting && (!removed.IsEmpty || disk.Writable != true || disk.FileSystemReadOnly != false || policyEnabled)) throw new IOException("Yazma izni istendi ancak aygıt / dosya sistemi / Windows politikası yazmayı engelliyor veya doğrulanamıyor.");
                             if (!disk.DesiredReadOnly && owned.Contains(disk.Key))
                             {
                                 var next = new HashSet<string>(owned);
@@ -458,6 +481,7 @@ namespace WriteProtect
                                 journal.Save(next);
                                 owned = next;
                             }
+                            if (waiting) { disk.State = UnlockState; continue; }
 #endif
                             disk.State = disk.DesiredReadOnly ? "KORUMA AÇIK" : "KORUMA KAPALI";
                         }

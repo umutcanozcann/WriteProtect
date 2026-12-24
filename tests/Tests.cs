@@ -49,6 +49,28 @@ class FakeTrust : ITrustedStore
     public List<TrustedDevice> Load() { if (FailLoad) throw new IOException("Corrupt trust file"); return new List<TrustedDevice>(Devices); }
     public void Save(List<TrustedDevice> devices) { if (FailSave || (FailCommit && devices.Any(x => x.ProtectedBoot == null))) throw new IOException("Save failed"); Devices = new List<TrustedDevice>(devices); }
 }
+// Windows yerine geçen USB/IP istemcisi: sunulan diske Bulk-Only komutları gönderir.
+class UsbClient : IDisposable
+{
+    readonly System.Net.Sockets.TcpClient tcp = new System.Net.Sockets.TcpClient(); readonly Stream net; uint seq, tag;
+    public UsbClient(int port)
+    {
+        tcp.Connect("127.0.0.1", port); net = tcp.GetStream(); net.ReadTimeout = 8000; byte[] q = new byte[40]; q[0] = 1; q[1] = 0x11; q[2] = 0x80; q[3] = 3; q[8] = (byte)'1'; q[9] = (byte)'-'; q[10] = (byte)'1';
+        net.Write(q, 0, 40); byte[] r = UsbIp.Read(net, 8); if (r[7] != 0) throw new IOException("import refused"); UsbIp.Read(net, 312);
+    }
+    byte[] Urb(uint ep, bool input, byte[] data, int length)
+    {
+        byte[] p = new byte[48 + data.Length]; UsbIp.Put(p, 0, 1); UsbIp.Put(p, 4, ++seq); UsbIp.Put(p, 8, 0x10001); UsbIp.Put(p, 12, input ? 1u : 0); UsbIp.Put(p, 16, ep); UsbIp.Put(p, 24, (uint)(input ? length : data.Length)); data.CopyTo(p, 48);
+        net.Write(p, 0, p.Length); byte[] h = UsbIp.Read(net, 48); if (Scsi.Be32(h, 20) != 0) throw new IOException("urb"); return input ? UsbIp.Read(net, (int)Scsi.Be32(h, 24)) : null;
+    }
+    public byte[] Send(byte[] cdb, int read, byte[] write, out int status)
+    {
+        byte[] c = new byte[31]; "USBC".Select(x => (byte)x).ToArray().CopyTo(c, 0); BitConverter.GetBytes(++tag).CopyTo(c, 4); BitConverter.GetBytes(read > 0 ? read : write.Length).CopyTo(c, 8); c[12] = (byte)(read > 0 ? 0x80 : 0); c[14] = (byte)cdb.Length; cdb.CopyTo(c, 15);
+        Urb(2, false, c, 0); byte[] data = new byte[0]; if (read > 0) data = Urb(1, true, new byte[0], read); else if (write.Length > 0) Urb(2, false, write, 0);
+        byte[] w = Urb(1, true, new byte[0], 13); if (BitConverter.ToUInt32(w, 4) != tag) throw new IOException("tag"); status = w[12]; return data;
+    }
+    public void Dispose() { tcp.Close(); }
+}
 class Tests
 {
     static int passed;
@@ -268,6 +290,34 @@ class Tests
                 Check(!Cmd(be, "off", b2).Ok, "global policy conflict still blocks grants"); bp.Active = false;
             }
             {
+                byte[] image = Shield.TestImage(), work = (byte[])image.Clone(), none = new byte[0]; int st; const string ser = "WPTEST0123456789AB";
+                Check(image.Length == 12 * 1024 * 1024 && image[510] == 0x55 && image[511] == 0xAA && image[65536 + 510] == 0x55 && System.Text.Encoding.ASCII.GetString(image, 65536 + 54, 5) == "FAT16", "self-test image is a partitioned FAT16 disk");
+                Check(image.Take(440).All(x => x == 0) && image.Skip(65536 + 62).Take(448).All(x => x == 0) && image.Count(x => x != 0) < 200, "self-test image is generated and contains no boot code");
+                // Arkadaki sahte disk bilerek yazılabilir: geçit tek bir yazmayı kaçırsa içerik değişir.
+                var back = new MemoryDisk(work, true, ser); var device = new MscServer(back, 0xFFFF, 0x0010, "t", ser); var remote = new RemoteDisk("1-1", device.Port); var front = new MscServer(remote, 0x0781, 0x5567, "g", "WPGUARD1");
+                using (var c = new UsbClient(front.Port))
+                {
+                    byte[] got = c.Send(new byte[] { 0x28, 0, 0, 0, 0, 0, 0, 0, 128, 0 }, 65536, none, out st); Check(st == 0 && got.SequenceEqual(image.Take(65536)), "gate returns the real disk's data");
+                    Check((c.Send(new byte[] { 0x1A, 0, 63, 0, 192, 0 }, 192, none, out st)[2] & 0x80) != 0, "gate always reports write protection");
+                    bool all = true; long sent = remote.Sent;
+                    for (int op = 0; op < 256; op++) { c.Send(new byte[] { (byte)op, 0, 0, 0, 0, 0, 0, 0, 1, 0 }, 0, new byte[512], out st); all &= st == 1; }
+                    Check(all && remote.Sent == sent && back.Writes == 0 && work.SequenceEqual(image), "all 256 commands carrying data are refused and none reaches the disk");
+                    for (int op = 0; op < 256; op++) if (op != 0x28 && op != 0x88) c.Send(new byte[] { (byte)op, 0, 0, 0, 0, 0, 0, 0, 1, 0 }, 0, none, out st);
+                    Check(back.Writes == 0 && work.SequenceEqual(image), "no command without data can modify the disk either");
+                    c.Send(new byte[] { 0x2A, 0, 0, 0, 0, 1, 0, 0, 1, 0 }, 0, new byte[512], out st); byte[] sense = c.Send(new byte[] { 3, 0, 0, 0, 18, 0 }, 18, none, out st); Check(sense[2] == 7 && sense[12] == 0x27, "refused write reports WRITE PROTECTED");
+                    Check(remote.Refused >= 257 && remote.Summary().Contains("reddedilen_yazma=" + remote.Refused) && remote.Summary().Contains("ilk_ret="), "gate counts refused writes from the first command");
+                    bool second = false; try { using (new UsbClient(front.Port)) { } } catch { second = true; } Check(second, "a second client cannot connect to the gate");
+                }
+                front.Dispose(); device.Dispose();
+                Check(Enumerable.Range(0, 256).Where(o => Scsi.MayForward(new byte[] { (byte)o, 0x10 })).All(o => !Scsi.Writes.Contains((byte)o)) && !Scsi.MayForward(new byte[] { 0x9E, 0 }), "forward list contains no write command");
+                Check(Shield.Judge(true, true, false, 0, 0, true, true) == "GÜVENLİ" && Shield.Judge(true, true, false, 0, 0, true, false) == "KORUMASIZ" && Shield.Judge(true, true, true, 0, 0, true, true) == "KORUMASIZ" && Shield.Judge(true, true, false, 1, 0, false, false) == "KORUMASIZ", "self test says safe only when nothing reached the disk");
+                Check(Shield.Judge(false, true, true, 9, 0, false, false) == "KORUMASIZ" && Shield.Judge(true, false, false, 0, 0, false, false) == "YAPILAMADI", "self test never says safe with shield off or without evidence");
+                string title, text; Tone tone; CenterNotice.Texts(new SelfTestResult { Outcome = "GÜVENLİ", ShieldOn = true, GateTested = true }, out title, out text, out tone); Check(title == "Sisteminiz güvenli" && tone.Fore == Theme.Green, "safe notice text");
+                CenterNotice.Texts(new SelfTestResult { Outcome = "KORUMASIZ", Writes = 41 }, out title, out text, out tone); Check(tone.Fore != Theme.Green && text.Contains("41"), "leaked writes are shown, not green");
+                string notes = NotesForm.Local(), trn = NotesForm.Section(notes, false), enn = NotesForm.Section(notes, true); Check(trn.Contains("Yeni USB kalkanı") && !trn.Contains("New USB shield") && enn.Contains("New USB shield") && !enn.Contains("kalkanı") && !trn.Contains("**"), "release notes show only the selected language");
+                Check(NotesForm.Section(null, false).Length > 0 && NotesForm.Section("tek satır", false) == "tek satır", "release notes tolerate missing or plain text");
+            }
+            {
                 var bl = new List<Blocker>(); string dev = "USB\\VID_1&PID_2\\A";
                 Blockers.Add(bl, 11, "\\Device\\HarddiskVolume3\\Windows\\explorer.exe", dev, dev); Blockers.Add(bl, 11, "x\\explorer.exe", dev, dev);
                 Blockers.Add(bl, 12, "other.exe", "USB\\VID_9&PID_9\\B", dev); Blockers.Add(bl, 4, "System", dev.ToLowerInvariant(), dev); bl[1].Shares = new List<string> { "E" };
@@ -286,6 +336,24 @@ class Tests
                 UpdateInfo spoof = UpdateCheck.Parse("{\"tag_name\":\"v2.0.0\",\"html_url\":\"https://evil.example/x\"}", repo, cur);
                 Check(spoof != null && spoof.Url == "https://github.com/" + repo + "/releases/latest", "update link limited to the project's GitHub releases");
                 Check(UpdateCheck.Parse("{\"tag_name\":\"latest\"}", repo, cur) == null && UpdateCheck.ParseVersion("v1.4.0-beta") == new Version(1, 4, 0), "update check tolerates unusual tags");
+            }
+            {
+                // Açılışta BitLocker kilitli güvenilir disk (23.12.2026, X:)
+                var ls = new FakeStorage(); var lt = new FakeTrust(); DiskInfo ld = Disk(40, false), ln = Disk(41, false); ls.Disks.Add(ld); ls.Disks.Add(ln);
+                var l1 = Engine(ls, new FakePolicy(), new FakeJournal(), lt); l1.Tick(); Cmd(l1, "trust", ld);
+                Func<Engine> restart = () => new Engine(ls, new FakePolicy(), new FakeJournal(), lt, (a, b) => { }, () => time, Guid.NewGuid().ToString("N"));
+                Action locked = () => { ld.ReadOnly = false; ld.FileSystemReadOnly = null; ld.WaitingUnlock = true; };
+                Action unlocked = () => { ld.FileSystemReadOnly = false; ld.WaitingUnlock = false; };
+                locked(); int lw = ls.Writes.Count; var l2 = restart(); l2.Tick(); l2.Tick();
+                Check(ld.State == WriteProtect.Engine.UnlockState && ld.Trusted && !ld.ReadOnly && ls.Writes.Count == lw && l2.Snapshot().Healthy, "locked trusted drive waits at boot without remount or protection");
+                Check(ln.ReadOnly && ln.State == "KORUMA AÇIK", "waiting drive does not affect an untrusted neighbour");
+                unlocked(); l2.Tick(); Check(ld.State == "KORUMA KAPALI" && !ld.ReadOnly, "trusted drive becomes writable after unlock");
+                locked(); ld.WaitingUnlock = false; var l3 = restart(); ls.ThrowSet = true; l3.Tick(); ls.ThrowSet = false; unlocked(); l3.Tick();
+                Check(ld.ReadOnly && ld.State == "KORUMA AÇIK", "other filesystem errors still fall back to lasting protection");
+                locked(); var l4 = restart(); l4.Tick(); Cmd(l4, "on", ld); Check(ld.DesiredReadOnly && ld.State != WriteProtect.Engine.UnlockState, "manual ON wins while waiting for unlock");
+                locked(); var l5 = restart(); l5.Tick(); Check(Cmd(l5, "trust", ld).Ok && ld.Trusted && ld.State == WriteProtect.Engine.UnlockState, "trust can be granted while locked");
+                locked(); lt.Devices.Clear(); var l6 = restart(); ls.ThrowSet = true; l6.Tick(); ls.ThrowSet = false;
+                Check(!ld.Trusted && ld.DesiredReadOnly && ld.State != WriteProtect.Engine.UnlockState, "locked untrusted drive never gets the waiting state");
             }
             Console.WriteLine("RESULT: " + passed + " checks passed. No real disk or registry mutation."); return 0;
         }

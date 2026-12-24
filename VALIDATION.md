@@ -1,4 +1,32 @@
-# WriteProtect 1.4.5
+# WriteProtect 3.0.1
+
+Eklenen: Yeni USB kalkanı (`src/Shield.cs`), salt okunur USB geçidi (`src/UsbMsc.cs`), günlük kendini sınama ve yenilik pencereleri (`src/ShieldUi.cs`). C# testlerinde geçit, arkasında bilerek yazılabilir bir sahte diskle 256 komutun hepsine karşı sınandı; hiçbiri diske yazmadı. Aynı yöntemin Python denemesi gerçek bir SanDisk bellekte çalıştı: 46.156 komut gitti, hepsi okuma/tanıtma; içerik değişmedi. Canlı deneme (Windows 11, 24.12.2026 22:09, `lab/usbip-msc/ShieldLive.cs`, yalnız sanal diskler):
+
+| Durum | Sonuç |
+|---|---|
+| Kalkan kapalı, günlük test (önceki NTFS imajla) | 196 komut, 42 yazma: KORUMASIZ |
+| Kalkan açık, günlük test | 0 komut; salt okunur diskte yazma reddedildi: GÜVENLİ |
+| Kalkan açık, yeni disk | Engellendi, yaklaşık 1 sn sonra salt okunur açıldı; 102 komut, 0 yazma |
+| Orijinal sürücüyle aç | USBSTOR ile açıldı; Windows 45 yazma gönderdi |
+| Kalkan kapatma | İlke kaldırıldı |
+
+Günlük testin disk imajı artık program tarafından üretilir (`Shield.TestImage`: boş FAT16, önyükleme kodu yok); Windows'un biçimlendirdiği gömülü imaj kaldırıldı. Üretilen imaj salt okunur bağlandı: Windows FAT olarak tanıdı, `chkdsk` sorun bulmadı. Bu imajla, kesin derlemede (24.12.2026 22:32): kurulu serviste kalkan açıkken günlük test GÜVENLİ (0 komut, salt okunur diskte 1 yazma reddi); kalkansız yeni diske 9 sn içinde 96 komut, 18 yazma ulaştı, ilki ilk 250 ms içinde.
+
+Gerçek disk (SanDisk Cruzer Blade 16 GB, kurulu servis, kalkan açık, 24.12.2026 22:16-22:20):
+
+- Fiziksel takılışta Windows sürücü kurmadı; yaklaşık 1,2 sn sonra salt okunur açıldı.
+- Dosya sistemini atlayan 16 SCSI yazma komutunun (WRITE 6/10/12/16, WRITE+VERIFY, WRITE SAME 10/16, UNMAP, MODE SELECT) hepsi geçit tarafından 7/27 ile reddedildi (`lab/usbip-msc/raw_write.ps1`). Ham WriteFile çağrısını Windows reddetti.
+- 200 dosya ve ilk 512 MB + son 64 MB, denemeden önceki SHA-256 değerleriyle aynı. Diskin ortası karşılaştırılmadı.
+- Servis yeniden başlatılıp disk baştan bağlandığında ilk 10 sn: Windows'tan 247 komut geldi, hiçbiri yazma değildi; diske 242 okuma/tanıtma komutu gitti.
+- Sıralı okuma 26-28 MB/s; doğrudan 31 MB/s.
+
+Çok yuvalı okuyucu, UASP disk, 4K sektör ve 2 TB üstü disk denenmedi.
+
+## WriteProtect 1.4.6
+
+23.12.2026'da WD Elements 2620 (X:) güvenilir listesindeyken bilgisayar açılışında korumada kaldı: ilk tarama sırasında birim BitLocker ile kilitliydi, dosya sistemi doğrulanamadı ve servis o bağlantı için kalıcı koruma kararı verdi; kilit açıldıktan sonra karar değişmedi. 1.4.6: yazma izni olan diskte tek engel BitLocker kilidiyse (FVE_E_LOCKED_VOLUME) durum "KİLİT AÇILMASI BEKLENİYOR" olur, kalıcı karar verilmez ve kilit açılınca sonraki tarama yeniden doğrular. Güvenilmeyen diskler ve diğer doğrulama hataları eskisi gibi korunur. Sahte depolamayla sınandı. **Gerçek BitLocker diskle açılış henüz denenmedi.**
+
+## WriteProtect 1.4.5
 
 Uygulama ve kurulum exe'sine simge eklendi (`assets/app.ico`); önceki sürümlerde exe içinde simge olmadığı için görev çubuğunda görünmüyordu. Servis mantığı 1.4.4 ile aynıdır.
 

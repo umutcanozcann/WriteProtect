@@ -23,7 +23,11 @@
     <Compile Include="src\UpdateCheck.cs"/>
     <Compile Include="src\UsbEject.cs"/>
     <Compile Include="src\Blockers.cs"/>
+    <Compile Include="src\UsbMsc.cs"/>
+    <Compile Include="src\Shield.cs"/>
+    <Compile Include="src\ShieldUi.cs"/>
   </ItemGroup>
-  <ItemGroup><EmbeddedResource Include="assets\app.ico"><LogicalName>app.ico</LogicalName></EmbeddedResource></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="assets\app.ico"><LogicalName>app.ico</LogicalName></EmbeddedResource>
+    <EmbeddedResource Include="packaging\YENILIKLER.md"><LogicalName>notes.md</LogicalName></EmbeddedResource></ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets"/>
 </Project>

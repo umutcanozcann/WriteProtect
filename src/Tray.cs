@@ -120,6 +120,7 @@ namespace WriteProtect
     public class DriveCard : RoundPanel
     {
         public DiskInfo Disk { get; private set; }
+        public long ShieldRefused;
         public string StateText { get; private set; }
         public Color StateColor { get { return tone.Fore; } }
         public bool ActionsShown { get; private set; }
@@ -142,7 +143,7 @@ namespace WriteProtect
             Trust = new PillButton(L.T("Güvenilir yap"), Theme.Chip, Theme.Text);
             Eject = new PillButton(L.T("⏏  Çıkar"), Theme.Chip, Theme.Text); Eject.Click += (s, e) => Raise("eject");
             Protect.Click += (s, e) => Raise("on"); Allow.Click += (s, e) => Raise("off");
-            Trust.Click += (s, e) => Raise(Disk != null && Disk.Trusted ? "untrust" : "trust");
+            Trust.Click += (s, e) => Raise(Disk != null && Disk.ShieldId != null ? "allow" : Disk != null && Disk.Trusted ? "untrust" : "trust");
             Controls.AddRange(new Control[] { Protect, Allow, Trust, Eject });
         }
         private int S(float v) { return (int)Math.Round(v * k); }
@@ -165,9 +166,9 @@ namespace WriteProtect
             fileSystem = !verified || disk.VolumeStates == null || disk.VolumeStates.Count == 0 ? "—" : string.Join(", ", disk.VolumeStates.Select(v => (v.FileSystem ?? "?") + L.T(v.ReadOnly == true ? " / Salt okunur" : v.ReadOnly == false ? " / Yazılabilir" : " / Belirsiz")));
             trustText = !connected || !disk.Eligible || Working(disk) ? null : L.T(disk.Trusted ? "★ GÜVENİLİR" : disk.CanTrust ? "Standart" : "Kimlik yetersiz");
             Fill = disk.Eligible ? Theme.Card : Theme.CardOut; Stroke = disk.Eligible ? Theme.Border : Color.Empty;
-            ActionsShown = disk.Eligible; Protect.Visible = Allow.Visible = Trust.Visible = Eject.Visible = ActionsShown;
+            ActionsShown = disk.Eligible; bool shield = disk.ShieldId != null; Trust.Visible = ActionsShown; Protect.Visible = Allow.Visible = Eject.Visible = ActionsShown && !shield; if (shield && StateText == "KORUMA AÇIK") StateText = "SALT OKUNUR KALKAN"; if (shield) trustText = null;
             Eject.Text = L.T("⏏  Çıkar"); tips.SetToolTip(Eject, L.T("USB aygıtını çıkarır. Sürücü kullanımdaysa zorla çıkarma için onay sorulur."));
-            Trust.Text = L.T(connected && disk.Trusted ? "Güveni kaldır" : "Güvenilir yap");
+            Trust.Text = shield ? L.T("Orijinal sürücüyle aç") : L.T(connected && disk.Trusted ? "Güveni kaldır" : "Güvenilir yap");
             tips.SetToolTip(Trust, L.T(disk.Trusted ? "Kalıcı güveni kaldırır; sonraki bağlantıda sürücü korumalı başlar." : disk.CanTrust ? "Tercih sonraki bağlantılarda ve PC açılışında da geçerli." : "Seri numarası/kimliği yetersiz; güvenilir yapılamaz."));
             tips.SetToolTip(this, disk.Error != null ? L.Msg(disk.Error) : L.T(disk.Eligible ? "Yalnızca bu sürücüye işlem uygulanır." : "Dahili / sistem / kritik disk; değiştirilmez."));
             SetCommandsAllowed(commandsAllowed); Invalidate();
@@ -176,13 +177,13 @@ namespace WriteProtect
         public void SetCommandsAllowed(bool allowed)
         {
             bool can = allowed && Disk != null && Disk.Eligible && Disk.CommandId != null && !Working(Disk);
-            Protect.Enabled = can; Allow.Enabled = can; Trust.Enabled = can && (Disk.CanTrust || Disk.Trusted); Eject.Enabled = can;
+            Protect.Enabled = can; Allow.Enabled = can; Trust.Enabled = can && (Disk.CanTrust || Disk.Trusted || Disk.ShieldId != null); Eject.Enabled = can;
         }
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
             int pad = S(16), bh = S(34), gap = S(6), w = Width - pad * 2;
-            int ew = (int)(w * 0.42f); Trust.SetBounds(pad, Height - pad - bh, w - ew - gap, bh); Eject.SetBounds(Trust.Right + gap, Trust.Top, ew, bh);
+            int ew = (int)(w * 0.42f); bool alone = Disk != null && Disk.ShieldId != null; Trust.SetBounds(pad, Height - pad - bh, alone ? w : w - ew - gap, bh); Eject.SetBounds(Trust.Right + gap, Trust.Top, ew, bh);
             Allow.SetBounds(pad, Trust.Top - gap - bh, w, bh);
             Protect.SetBounds(pad, Allow.Top - gap - bh, w, bh);
         }
@@ -212,6 +213,7 @@ namespace WriteProtect
             y = badge.Bottom + S(10); int cx = x, ch = S(22);
             List<KeyValuePair<string, bool>> chips = new List<KeyValuePair<string, bool>>();
             if (fileSystem != "—") chips.Add(new KeyValuePair<string, bool>(fileSystem, false));
+            if (Disk.ShieldId != null) chips.Add(new KeyValuePair<string, bool>(L.F("Reddedilen yazma: {0}", ShieldRefused), false));
             if (trustText != null) chips.Add(new KeyValuePair<string, bool>(trustText, Disk.Trusted));
             foreach (KeyValuePair<string, bool> chip in chips)
             {
@@ -281,10 +283,13 @@ namespace WriteProtect
         private readonly PillButton refresh;
         private readonly PillButton language;
         private readonly PillButton update;
+        private readonly PillButton shieldButton;
+        private readonly List<ShieldCard> shieldCards = new List<ShieldCard>();
+        private CenterNotice notice;
+        private string shownTest;
         private UpdateInfo available;
         private bool updateNotified;
         private readonly Icon trayIcon = new Icon(Theme.AppIcon, SystemInformation.SmallIconSize);
-        private bool balloonIsUpdate;
         private bool checkingUpdate;
         private readonly System.Windows.Forms.Timer updateTimer = new System.Windows.Forms.Timer { Interval = 24 * 60 * 60 * 1000 };
         private string lastFailure;
@@ -308,7 +313,7 @@ namespace WriteProtect
             this.startHidden = startHidden; this.screenshot = screenshot;
             AutoScaleMode = AutoScaleMode.None;
             using (Graphics g = CreateGraphics()) k = g.DpiX / 96f;
-            Size = new Size(S(1100), S(700)); MinimumSize = new Size(S(760), S(640));
+            Size = new Size(S(1100), S(700)); MinimumSize = new Size(S(900), S(640));
             StartPosition = FormStartPosition.CenterScreen; BackColor = Theme.Window; ForeColor = Theme.Text;
             Font = Theme.Body; DoubleBuffered = true; Icon = Theme.AppIcon; ShowInTaskbar = true;
             root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(S(28), S(22), S(28), S(14)), ColumnCount = 1, RowCount = 4, BackColor = Theme.Window };
@@ -327,11 +332,12 @@ namespace WriteProtect
             actions = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, S(6), 0, 0), BackColor = Theme.Window };
             refresh = Ghost("", S(104)); refresh.Click += (s, e) => RefreshStatus();
             manage = Ghost("", S(210)); manage.Click += (s, e) => ManageTrusted();
+            shieldButton = Ghost("", S(136)); shieldButton.Click += (s, e) => ShieldSettings();
             language = Ghost("", S(112)); language.Click += (s, e) => L.Save(L.En ? "tr" : "en");
             install = new PillButton("", Theme.Accent, Color.White) { Size = new Size(S(140), S(38)), Margin = new Padding(S(8), 0, 0, 0), Radius = S(10) }; install.Click += (s, e) => InstallService();
             update = new PillButton("", Theme.GreenButton, Color.White) { Size = new Size(S(190), S(38)), Margin = new Padding(S(8), 0, 0, 0), Radius = S(10), Visible = false };
             update.Click += (s, e) => OpenUpdate();
-            actions.Controls.AddRange(new Control[] { language, refresh, manage, install, update });
+            actions.Controls.AddRange(new Control[] { language, refresh, manage, shieldButton, install, update });
             header.Controls.Add(actions); actions.BringToFront();
             root.Controls.Add(header, 0, 0);
 
@@ -363,6 +369,7 @@ namespace WriteProtect
             {
                 if (startHidden) Hide(); timer.Start(); RefreshStatus();
 #if !KERNEL_GATE
+                if (screenshot == null) ShowNewVersionNotes();
                 // Açılışta (oturum açılışı dahil) ve sonra günde bir GitHub'daki son sürüm denetlenir; ekran görüntüsü/test kipinde ağa çıkılmaz.
                 if (screenshot == null && UpdateCheck.Enabled)
                 {
@@ -373,7 +380,6 @@ namespace WriteProtect
                 }
 #endif
             };
-            tray.BalloonTipClicked += (s, e) => { if (balloonIsUpdate) OpenUpdate(); };
             FormClosing += (s, e) => { if (!quitting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); } };
             L.Changed += OnLanguageChanged;
             FormClosed += (s, e) => { L.Changed -= OnLanguageChanged; timer.Dispose(); updateTimer.Dispose(); tips.Dispose(); tray.Visible = false; tray.Dispose(); };
@@ -383,7 +389,7 @@ namespace WriteProtect
         // Sabit metinler; dil değişince yeniden yazılır. Duruma bağlı metinler ApplyStatus içinde çevrilir.
         private void ApplyLanguage()
         {
-            Text = L.T("WriteProtect 1.4.5 • Sürücü Bazında USB Koruması");
+            Text = L.T("WriteProtect 3.0.1 • Sürücü Bazında USB Koruması");
 #if KERNEL_GATE
             Text = L.T("WriteProtect 2.0 • Kernel test sürümü");
 #endif
@@ -391,7 +397,7 @@ namespace WriteProtect
             refresh.Text = L.T("⟳  Yenile"); install.Text = L.T("Servisi kur");
             language.Text = L.En ? "🌐  Türkçe" : "🌐  English";
             tips.SetToolTip(language, L.En ? "Arayüz dilini Türkçe yap" : "Switch the interface to English");
-            ShowUpdate();
+            ShowUpdate(); shieldButton.Text = L.T("🛡  USB kalkanı");
             hint.Text = L.T("Koruma KAPA: bu bağlantı boyunca yazılabilir  ·  Güvenilir yap: sonraki bağlantılarda ve PC açılışında da geçerli\nYeni cihaz koruması algılandıktan sonra uygulanır; ilk bağlantı anı için donanımsal yazma engelleme garantisi yoktur.");
             if (!statusSeen)
             {
@@ -467,16 +473,17 @@ namespace WriteProtect
                 ApplyStatus(lastStatus, null);
             }
         }
-        private void UpdateActions() { bool allowed = connected && fresh && !acting; foreach (DriveCard card in cards) card.SetCommandsAllowed(allowed); }
+        private void UpdateActions() { bool allowed = connected && fresh && !acting; foreach (DriveCard card in cards) card.SetCommandsAllowed(allowed); foreach (ShieldCard card in shieldCards) if (card.Device != null) card.Bind(card.Device, lastStatus != null && lastStatus.Shield != null && lastStatus.Shield.CanOpen, allowed); }
         private void OnCardCommand(DriveCard card, string verb)
         {
+            if (card.Disk != null && card.Disk.ShieldId != null) { if (verb == "allow") AllowOriginal(card.Disk.ShieldId, card.Disk.Name); return; }
             if (connected && fresh && card.Disk != null && card.Disk.Eligible && card.Disk.CommandId != null) Act(verb + ":" + card.Disk.CommandId);
         }
         private void BuildMenu()
         {
             menu.Items.Clear(); menu.Items.Add(L.T("WriteProtect'i aç"), null, (s, e) => ShowWindow()); menu.Items.Add(new ToolStripSeparator());
             if (connected && fresh && lastStatus != null)
-                foreach (DiskInfo disk in lastStatus.Disks.Where(d => d.Eligible))
+                foreach (DiskInfo disk in lastStatus.Disks.Where(d => d.Eligible && d.ShieldId == null && !TestDisk(d)))
                 {
                     string token = disk.CommandId;
                     ToolStripMenuItem device = new ToolStripMenuItem(disk.Volumes + "  " + disk.Name + " — " + L.T(disk.State) + (disk.Trusted ? L.T(" [güvenilir]") : "")) { Enabled = !acting };
@@ -487,10 +494,13 @@ namespace WriteProtect
                     device.DropDownItems.Add(new ToolStripSeparator());
                     device.DropDownItems.Add(L.T("USB'yi çıkar"), null, (s, e) => Act("eject:" + token));
                     device.DropDownItems.Add(L.T("USB'yi zorla çıkar…"), null, (s, e) => Act("ejectforce:" + token));
+                    if (lastStatus.Shield != null && lastStatus.Shield.Enabled && lastStatus.Shield.CanOpen)
+                        device.DropDownItems.Add(new ToolStripMenuItem(L.T("Kalkana al (salt okunur)"), null, (s, e) => Act("take:" + token)) { Enabled = disk.State == "KORUMA AÇIK" });
                     menu.Items.Add(device);
                 }
             else menu.Items.Add(new ToolStripMenuItem(L.T("Servis durumu doğrulanamıyor")) { Enabled = false });
             menu.Items.Add(new ToolStripSeparator()); menu.Items.Add(L.T("Güvenilir sürücüler"), null, (s, e) => ManageTrusted());
+            menu.Items.Add(L.T("USB kalkanı ve günlük test"), null, (s, e) => ShieldSettings());
             menu.Items.Add(L.T("Günlük klasörü"), null, (s, e) => OpenLogs());
 #if !KERNEL_GATE
             if (available != null) menu.Items.Insert(1, new ToolStripMenuItem(L.F("Güncelleme var: {0} — indir", UpdateCheck.Display(available.Version)), null, (s, e) => OpenUpdate()) { Font = new Font(menu.Font, FontStyle.Bold) });
@@ -528,7 +538,7 @@ namespace WriteProtect
             manage.Text = connected && status.TrustedDevices != null ? L.F("★  Güvenilir sürücüler ({0})", status.TrustedDevices.Count) : L.T("★  Güvenilir sürücüler");
             footer.Text = connected ? L.F("SERVİS: ÇALIŞIYOR   •   GÜVENİLİR KAYIT: {0}   •   DENETİM: {1}", status.TrustedDevices.Count, L.T(fresh ? "GÜNCEL" : "BEKLENİYOR")) : L.T("SERVİS: BAĞLANTI YOK   •   ARAYÜZÜ KAPATMAK SERVİSİ DURDURMAZ");
             footer.ForeColor = healthy ? Theme.Muted : Theme.Amber; FitRows();
-            List<DiskInfo> disks = status != null && status.Disks != null ? status.Disks : new List<DiskInfo>();
+            List<DiskInfo> disks = status != null && status.Disks != null ? status.Disks.Where(d => !TestDisk(d)).ToList() : new List<DiskInfo>();
             // Kartlar diske sırayla değil kimlikle bağlanır: araya takılan/çıkan disk düğmeleri başka sürücüye kaydırmaz.
             cardGrid.SuspendLayout();
             List<DriveCard> unused = new List<DriveCard>(cards), next = new List<DriveCard>();
@@ -539,17 +549,78 @@ namespace WriteProtect
                 DriveCard card = unused.FirstOrDefault(c => CardKey(c.Disk) == key);
                 if (card != null) unused.Remove(card);
                 else { card = new DriveCard(k, tips); card.Command += OnCardCommand; cardGrid.Controls.Add(card); }
+                ShieldDevice guard = disk.ShieldId == null || status.Shield == null ? null : status.Shield.Devices.FirstOrDefault(d => d.Id == disk.ShieldId); card.ShieldRefused = guard == null ? 0 : guard.Refused;
                 card.Bind(disk, connected, fresh, allowed); next.Add(card);
             }
             foreach (DriveCard old in unused) { cardGrid.Controls.Remove(old); old.Dispose(); }
             for (int i = 0; i < next.Count; i++) cardGrid.Controls.SetChildIndex(next[i], i);
             cards.Clear(); cards.AddRange(next);
+            ShieldInfo shield = connected ? status.Shield : null;
+            List<ShieldDevice> waiting = shield == null ? new List<ShieldDevice>() : shield.Devices.Where(d => d.State != "SALT OKUNUR").ToList();
+            while (shieldCards.Count > waiting.Count) { ShieldCard old = shieldCards[shieldCards.Count - 1]; shieldCards.Remove(old); cardGrid.Controls.Remove(old); old.Dispose(); }
+            while (shieldCards.Count < waiting.Count) { ShieldCard card = new ShieldCard(k); card.Command += OnShieldCommand; shieldCards.Add(card); cardGrid.Controls.Add(card); }
+            for (int i = 0; i < waiting.Count; i++) shieldCards[i].Bind(waiting[i], shield.CanOpen, allowed);
+            shieldButton.Outline = shield != null && shield.Enabled ? Theme.GreenButton : Theme.Border; shieldButton.Invalidate();
+            if (shield != null && screenshot == null) ShowTestResult(shield);
             cardGrid.ResumeLayout(true);
         }
         private static string CardKey(DiskInfo disk)
         {
             if (disk == null) return "";
             return disk.CommandId ?? ("n:" + disk.Number + "|" + disk.Name + "|" + disk.Size + "|" + disk.Path);
+        }
+        // Günlük sınamanın sanal diski listede ve menüde gösterilmez.
+        private static bool TestDisk(DiskInfo d) { return d.Path != null && d.Path.IndexOf("#" + Shield.TestPrefix, StringComparison.OrdinalIgnoreCase) >= 0; }
+        private void OnShieldCommand(ShieldCard card, string verb)
+        {
+            if (verb == "allow") AllowOriginal(card.Device.Id, card.Device.Name); else Act(verb + ":" + card.Device.Id);
+        }
+        private void AllowOriginal(string id, string name)
+        {
+            if (MessageBox.Show(this, name + "\n\n" + L.T("Disk orijinal sürücüsüyle açılınca Windows, koruma devreye girmeden önce diske yazabilir. Delil diskiyse izin vermeyin. Bu disk sonraki takılışlarda da orijinal sürücüsüyle açılır. Devam edilsin mi?"), L.T("Orijinal sürücüyle aç"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes) Act("allow:" + id);
+        }
+        private void ShowTestResult(ShieldInfo shield)
+        {
+            SelfTestResult r = shield.Test; DateTime at; if (r == null || r.Utc == null || r.Utc == shownTest) return; shownTest = r.Utc;
+            if (UserValue("LastSelfTest") == r.Utc || !DateTime.TryParse(r.Utc, null, System.Globalization.DateTimeStyles.RoundtripKind, out at) || DateTime.UtcNow - at.ToUniversalTime() > TimeSpan.FromHours(24)) return;
+            UserValue("LastSelfTest", r.Utc); string title, text; Tone tone; CenterNotice.Texts(r, out title, out text, out tone); if (notice != null) notice.Close();
+            bool offer = r.Outcome == "KORUMASIZ" && !r.ShieldOn; notice = new CenterNotice(k, title, text, tone, 25, offer ? L.T("USB kalkanını aç…") : null, () => { ShowWindow(); ShieldSettings(); }); notice.FormClosed += (s, e) => { if (notice == s) notice = null; }; notice.Show();
+        }
+        private static string UserValue(string name) { try { using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(L.UserKey)) return key == null ? null : key.GetValue(name) as string; } catch { return null; } }
+        private static void UserValue(string name, string value) { try { using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(L.UserKey)) key.SetValue(name, value); } catch { } }
+        private void ShowNewVersionNotes()
+        {
+            string now = UpdateCheck.Display(UpdateCheck.Current); if (UserValue("LastSeenVersion") == now) return; UserValue("LastSeenVersion", now);
+            new NotesForm(k, L.F("WriteProtect {0} yenilikleri", now), L.T("Bu sürümle gelen değişiklikler"), NotesForm.Section(NotesForm.Local(), L.En), null, null).Show();
+        }
+        private void ShieldSettings()
+        {
+            ShieldInfo shield = connected && fresh && lastStatus != null ? lastStatus.Shield : null;
+            if (shield == null) { MessageBox.Show(this, L.T("Bu ayarlar için servis bağlantısı gerekli."), "WriteProtect"); return; }
+            string command = null;
+            using (Form dialog = new Form { Text = L.T("USB kalkanı ve günlük test"), AutoScaleMode = AutoScaleMode.None, ClientSize = new Size(S(620), S(560)), StartPosition = Visible ? FormStartPosition.CenterParent : FormStartPosition.CenterScreen, BackColor = Theme.Window, ForeColor = Theme.Text, Font = Font, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, Icon = Icon })
+            {
+                int y = S(18), w = dialog.ClientSize.Width - S(44);
+                Action<string, string, bool, bool, string, string> row = (title, text, on, enabled, turnOn, turnOff) =>
+                {
+                    int h = TextRenderer.MeasureText(text, Theme.Small, new Size(w - S(178), 0), TextFormatFlags.WordBreak).Height;
+                    RoundPanel p = new RoundPanel { Fill = Color.White, Stroke = on ? Theme.GreenButton : Theme.Border, Radius = S(12), Location = new Point(S(22), y), Size = new Size(w, Math.Max(S(74), h + S(48))) };
+                    p.Controls.Add(new Label { Text = title, Font = Theme.CardName, BackColor = Color.White, AutoEllipsis = true, Location = new Point(S(14), S(10)), Size = new Size(w - S(178), S(24)) });
+                    p.Controls.Add(new Label { Text = text, Font = Theme.Small, ForeColor = Theme.Muted, BackColor = Color.White, Location = new Point(S(15), S(36)), Size = new Size(w - S(178), h + S(4)) });
+                    PillButton b = new PillButton(L.T(turnOff == null ? "Şimdi test et" : on ? "AÇIK · Kapat" : "KAPALI · Aç"), on ? Theme.GreenButton : Theme.Chip, on ? Color.White : Theme.Text) { Size = new Size(S(138), S(36)), Radius = S(10), Enabled = enabled && !acting };
+                    b.Location = new Point(w - S(14) - b.Width, (p.Height - b.Height) / 2); b.Click += (s, e) => { command = on && turnOff != null ? turnOff : turnOn; dialog.Close(); }; p.Controls.Add(b); dialog.Controls.Add(p); y += p.Height + S(10);
+                };
+                row(L.T("Yeni USB kalkanı (deneme)"), L.T("Yeni takılan USB diski Windows açmaz; siz karar verene kadar diske hiçbir komut gitmez. Tanınan diskler ve izin verdikleriniz orijinal sürücüsüyle çalışır."), shield.Enabled, true, "shield:on", "shield:off");
+                row(L.T("Yeni diski kendiliğinden salt okunur aç"), shield.CanOpen ? L.T("Yeni disk \"HopeTech Protected Device\" adıyla, yazma komutları diske iletilmeden açılır. Daha yavaş çalışır.") : L.T("Bunun için usbipd-win ve usbip-win2 (Program Files\\USBip) kurulu olmalı. Kurulu değilken yeni disk yalnız engellenir."), shield.Auto && shield.CanOpen, shield.CanOpen && shield.Enabled, "shieldauto:on", "shieldauto:off");
+                row(L.T("Her gün kendini sına"), shield.CanTest ? L.T("Günde bir kez sanal bir USB disk takar, ona ulaşan komutları sayar ve sonucu ekranın ortasında gösterir. Gerçek disklerinize dokunmaz.") : L.T("Sınama için usbip-win2 (Program Files\\USBip) kurulu olmalı."), shield.DailyTest && shield.CanTest, shield.CanTest, "dailytest:on", "dailytest:off");
+                string last = L.T("Henüz test yapılmadı."); DateTime at;
+                if (shield.Test != null && DateTime.TryParse(shield.Test.Utc, null, System.Globalization.DateTimeStyles.RoundtripKind, out at)) last = L.F("{0:dd.MM.yyyy HH:mm} — {1} · komut {2}, yazma {3}", at.ToLocalTime(), L.T(shield.Test.Outcome), shield.Test.Commands, shield.Test.Writes);
+                row(L.T("Son test"), last + (shield.Error == null ? "" : "\n" + L.Msg(shield.Error)), false, shield.CanTest && !shield.Testing, "selftest:now", null);
+                Label note = new Label { Text = L.T("Bu kalkan donanımsal yazma engelleyicinin yerini tutmaz; delil disklerinde donanımsal olanı kullanın."), ForeColor = Theme.Muted, Font = Theme.Small, Location = new Point(S(24), y), Size = new Size(w - S(120), S(36)) };
+                PillButton close = new PillButton(L.T("Kapat"), Color.White, Theme.Text) { Outline = Theme.Border, Size = new Size(S(100), S(36)), Radius = S(10), Location = new Point(S(22) + w - S(100), y) }; close.Click += (s, e) => dialog.Close();
+                dialog.Controls.Add(note); dialog.Controls.Add(close); dialog.CancelButton = close; dialog.ClientSize = new Size(dialog.ClientSize.Width, y + S(52)); dialog.ShowDialog(this);
+            }
+            if (command != null) Act(command);
         }
         private void ManageTrusted()
         {
@@ -595,7 +666,6 @@ namespace WriteProtect
                 });
                 if (exit == 0 && command.StartsWith("eject"))
                 {
-                    balloonIsUpdate = false;
                     tray.ShowBalloonTip(8000, "WriteProtect", L.T("USB sürücü çıkarıldı. Yeniden kullanmak için çıkarıp takın."), ToolTipIcon.Info);
                 }
             }
@@ -632,11 +702,10 @@ namespace WriteProtect
             if (error != null) { if (manual) MessageBox.Show(this, L.T("Güncelleme denetlenemedi: ") + error, "WriteProtect"); return; }
             available = found; ShowUpdate();
             if (found == null) { if (manual) MessageBox.Show(this, L.F("WriteProtect güncel ({0}).", UpdateCheck.Display(UpdateCheck.Current)), "WriteProtect"); return; }
-            if (manual) { OpenUpdate(); return; }
-            if (!updateNotified)
+            if (manual || !updateNotified)
             {
-                updateNotified = true; balloonIsUpdate = true;
-                tray.ShowBalloonTip(15000, L.T("WriteProtect güncellemesi"), L.F("Yeni sürüm yayınlandı: WriteProtect {0}. İndirmek için tıklayın.", UpdateCheck.Display(found.Version)), ToolTipIcon.Info);
+                updateNotified = true;
+                new NotesForm(k, L.F("WriteProtect {0} yayınlandı", UpdateCheck.Display(found.Version)), L.F("Sizdeki sürüm {0}. Yeni sürümde değişenler:", UpdateCheck.Display(UpdateCheck.Current)), NotesForm.Section(found.Notes, L.En), L.T("GitHub'dan indir"), OpenUpdate).Show();
             }
         }
         // Yalnız doğrulanmış GitHub sürüm sayfası tarayıcıda açılır.

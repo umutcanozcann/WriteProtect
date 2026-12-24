@@ -100,16 +100,22 @@ namespace WriteProtect
         }
         private static void ProbeFileSystems(DiskInfo disk)
         {
-            disk.VolumeStates = new List<VolumeState>(); disk.FileSystemError = null;
+            disk.VolumeStates = new List<VolumeState>(); disk.FileSystemError = null; disk.WaitingUnlock = false;
             foreach (string path in disk.VolumePaths ?? new List<string>())
             {
                 VolumeState state = new VolumeState { Path = path };
                 uint serial, maximum, flags; StringBuilder fs = new StringBuilder(64);
                 if (GetVolumeInformation(path, null, 0, out serial, out maximum, out flags, fs, (uint)fs.Capacity))
                 { state.FileSystem = fs.ToString(); state.ReadOnly = (flags & 0x80000) != 0; }
-                else state.Error = new Win32Exception(Marshal.GetLastWin32Error()).Message;
+                else
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    state.Locked = error == unchecked((int)0x80310000); // FVE_E_LOCKED_VOLUME
+                    state.Error = new Win32Exception(error).Message;
+                }
                 disk.VolumeStates.Add(state);
             }
+            disk.WaitingUnlock = disk.VolumeStates.Any(v => v.Locked) && disk.VolumeStates.All(v => v.Locked || v.ReadOnly == false);
             if (disk.VolumeStates.Count == 0)
             {
                 disk.FileSystemReadOnly = disk.HasPartitions ? (bool?)null : disk.ReadOnly;

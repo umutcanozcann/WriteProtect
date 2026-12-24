@@ -10,7 +10,7 @@ using System.Windows.Forms;
 #if KERNEL_GATE
 [assembly: System.Reflection.AssemblyVersion("2.0.0.4")]
 #else
-[assembly: System.Reflection.AssemblyVersion("1.4.5.0")]
+[assembly: System.Reflection.AssemblyVersion("3.0.1.0")]
 #endif
 [assembly: System.Reflection.AssemblyDescription("USB yazma koruma servisi ve sistem tepsisi")]
 
@@ -27,6 +27,7 @@ namespace WriteProtect
         private PipeServer server;
         private Thread worker;
         private DeviceWatcher watcher;
+        private Shield shield;
         private readonly ManualResetEvent stop = new ManualResetEvent(false);
         private readonly AutoResetEvent changed = new AutoResetEvent(false);
         public GuardService() { ServiceName = Id; CanStop = true; CanShutdown = true; AutoLog = true; }
@@ -48,7 +49,10 @@ namespace WriteProtect
             info.SetAccessControl(security);
 #endif
             engine = Program.CreateEngine();
-            watcher = new DeviceWatcher(engine.NotifyRemoved, () => changed.Set());
+#if !KERNEL_GATE
+            shield = new Shield(Audit.DirectoryPath, Audit.Write); engine.Shield = shield;
+#endif
+            watcher = new DeviceWatcher(engine.NotifyRemoved, () => { changed.Set(); if (shield != null) shield.Wake(); });
             Audit.Write("service-start", "Yeni USB bağlantıları korumalı; güvenilir sürücüler yazılabilir. PID=" + Process.GetCurrentProcess().Id);
             server = new PipeServer(engine, false); server.Start();
             worker = new Thread(() =>
@@ -56,7 +60,7 @@ namespace WriteProtect
                 try { do { engine.Tick(); } while (WaitHandle.WaitAny(new WaitHandle[] { stop, changed }, 2000) != 0); }
                 catch (Exception ex) { try { Audit.Write("fatal", ex.ToString()); } finally { Environment.Exit(1); } }
             }) { IsBackground = true, Name = "WriteProtect disk monitor" };
-            worker.Start();
+            worker.Start(); if (shield != null) shield.Start();
         }
         protected override void OnStop()
         {
@@ -68,7 +72,7 @@ namespace WriteProtect
             // Zorla çıkarma sırasında disk geçici çevrimdışıdır; yarıda kalmasın.
             for (int wait = 0; wait < 80 && engine != null && engine.EjectRunning; wait++) Thread.Sleep(100);
             stop.Set(); if (server != null) server.Dispose();
-            if (watcher != null) watcher.Dispose();
+            if (watcher != null) watcher.Dispose(); if (shield != null) shield.Dispose();
             if (worker != null && !worker.Join(10000)) { ExitCode = 1; return; }
             Audit.Write("service-stop", "Mevcut disk durumları korundu. Yeni bağlantı denetimi servis başlayınca devam eder.");
         }
@@ -103,6 +107,18 @@ namespace WriteProtect
             Status result = EjectAndWait("ejectforce:" + parts[1]);
             if (!result.Ok) throw new IOException(L.Msg(result.Message) + (result.InUse ? "\n\n" + Blockers.Describe(result.Blockers) : ""));
             return 0;
+        }
+        // Kalkan işlemleri serviste arka planda yürür; bitene kadar beklenir ve hata gösterilir.
+        private static int ShieldCommand(string command)
+        {
+            Status s = PipeClient.Call(command, false); if (!s.Ok) throw new IOException(s.Message);
+            DateTime limit = DateTime.UtcNow.AddMinutes(3); ShieldInfo info;
+            do
+            {
+                if (DateTime.UtcNow > limit) throw new IOException("İşlem hâlâ bitmedi; sürücü yanıt vermiyor. Fişi çekmeyin.");
+                Thread.Sleep(400); info = null; try { info = PipeClient.Call("status", false).Shield; } catch (System.TimeoutException) { }
+            } while (info == null || info.Busy);
+            if (info.Error != null) throw new IOException(info.Error); return 0;
         }
         private static int ForceProtect(string token)
         {
@@ -143,6 +159,12 @@ namespace WriteProtect
             try
             {
                 if (args.Length > 0 && args[0] == "--service") { ServiceBase.Run(new GuardService()); return 0; }
+                if (args.Length == 1 && args[0] == "--shield-off")
+                {
+                    // Kaldırma sırasında, servis dururken: ilke silinir, devralınan diskler orijinal sürücüsüne döner.
+                    if (!IsAdmin()) throw new UnauthorizedAccessException("Yönetici yetkisi gerekli.");
+                    new Shield(Audit.DirectoryPath, Audit.Write).TurnOff(); return 0;
+                }
                 if (args.Length > 0 && args[0] == "--restore")
                 {
                     if (!IsAdmin()) throw new UnauthorizedAccessException("Yönetici yetkisi gerekli.");
@@ -154,6 +176,7 @@ namespace WriteProtect
                 {
                     if (!IsAdmin()) throw new UnauthorizedAccessException("Yönetici yetkisi gerekli.");
                     if (args[1].StartsWith("eject")) return EjectCommand(args[1]);
+                    if (System.Text.RegularExpressions.Regex.IsMatch(args[1], "^(shield|shieldauto|dailytest|allow|open|take|selftest):")) return ShieldCommand(args[1]);
                     Status s = PipeClient.Call(args[1], false);
                     if (!s.Ok && s.InUse && args[1].StartsWith("on:")) return ForceProtect(args[1].Substring(3));
                     if (!s.Ok) throw new IOException(s.Message);

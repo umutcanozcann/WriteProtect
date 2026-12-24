@@ -1,4 +1,4 @@
-# WriteProtect 1.4.5
+# WriteProtect 3.0.1
 
 **Before upgrading** Finish open work. Trust records from 1.2 have no Windows UniqueId field. They stay in the list, but until you choose “Trust drive” again, eligible connected USB disks are put under protection. A manual ON stays in effect after re-plugging and after a service restart within the same Windows boot. You can explicitly remove it with OFF.
 
@@ -12,7 +12,7 @@ The interface is available in Turkish and English. The installer language become
 
 ## Update check
 
-The tray application checks the latest release in the `github.com/umutcanozcann/WriteProtect` repository at every start (including sign-in) and then once a day. If a newer version exists, a **⬇ Version x.y.z available** button and a notification appear; clicking opens the GitHub release page. The program never downloads or installs anything by itself. Manual check: tray menu → **Check for updates**. The request goes only to GitHub's public API; no user or disk information is sent. To turn it off on a computer that must not go online, set `UpdateCheck` = 0 (DWORD) under `HKLM\SOFTWARE\WriteProtectGuard` as administrator.
+The tray application checks the latest release in the `github.com/umutcanozcann/WriteProtect` repository at every start (including sign-in) and then once a day. If a newer version exists, a **⬇ Version x.y.z available** button and a window listing what changed appear; **Download from GitHub** opens the release page. The program never downloads or installs anything by itself. Manual check: tray menu → **Check for updates**. The request goes only to GitHub's public API; no user or disk information is sent. To turn it off on a computer that must not go online, set `UpdateCheck` = 0 (DWORD) under `HKLM\SOFTWARE\WriteProtectGuard` as administrator.
 
 ## Intended behaviour
 
@@ -37,6 +37,27 @@ Installation: `%ProgramFiles%\WriteProtect`. Service: `WriteProtectGuard`. Closi
 
 The trust records are in `%ProgramData%\WriteProtectGuard\trusted.json`. They survive computer and service restarts. A manual OFF on a normal disk applies only to the current service/device connection; if the service restarts, the disk starts protected again.
 
+## New USB shield (experimental)
+
+Off by default; turn it on with the **🛡 USB shield** button in the header. While on, Windows installs no driver for a USB storage device (HDD, SSD, flash drive, card reader) connected for the first time; no disk is created and no disk command reaches it. Devices already known are not affected. A device without a serial number may count as new on another USB port.
+
+- **Use original driver:** the disk opens with its own driver at full speed and stays that way on later connections. At that moment Windows may write to the disk before protection takes effect; do not allow this for an evidence disk.
+- **Open read-only:** if `usbipd-win` and `usbip-win2` (`C:\Program Files\USBip`) are installed, the disk opens as "HopeTech Protected Device - …". Windows' own commands are not passed on; the disk receives only the read and identification commands the program builds. It is slower. Composite devices, multi-slot card readers and UASP-only disks are not supported; they stay blocked.
+- If the service stops, a read-only disk disappears rather than becoming writable; new disks stay blocked.
+- Turning the shield off or uninstalling removes the policy and returns taken-over disks to their original driver. The shield does not turn on if the computer has an organizational device installation policy.
+
+The shield uses Windows' device installation restriction (`USB\Class_08`). A program with administrator rights can remove it. It does not replace a hardware write blocker.
+
+## Daily self test
+
+If `usbip-win2` is installed, once a day the service connects a brand-new virtual USB disk whose contents are in memory and counts the commands that reach it. Real disks are not touched. The result appears in the middle of the screen:
+
+- **Your system is safe:** the shield is on, no command reached the disk, and a write was refused on a second disk opened read-only.
+- **New disks are not protected at first contact:** the shield is off; the number of writes sent by Windows is shown, if any.
+- **Security test failed / could not be completed:** the result does not count as safe.
+
+You can turn it off in the same window or run it with **Test now**. Last result: `%ProgramData%\WriteProtectGuard\selftest.json`.
+
 ## "Drive in use" warning
 
 A drive with open files cannot be safely remounted read-only and shows **PROTECTION INCOMPLETE**. In this state the disk is locked while the file system may still look writable; do not write data to it until the warning clears. If it is your own drive, press **Trust drive**: it becomes writable and the warning clears. To make it read-only, press **Protection ON**; if the drive is still in use, you are asked before protection is forced. Forced protection writes pending data to the disk, closes open files, takes the drive offline briefly and remounts it read-only.
@@ -59,7 +80,7 @@ The scope is USB mass storage devices: flash drives and USB HDD/SSD. Internal SA
 
 Version 1.1 and later do not enable the global write policy that blocks all USB devices; otherwise separate write access could not be given to a trusted disk. If 1.0 was installed before, only the policy values backed up by that version are restored, once. The global policy of another application or of an organization is not overridden; a conflict is shown as a status. If the old policy is cached by the driver, a reconnect/restart may be required.
 
-The service listens to Windows PnP device connection events and also rescans two seconds after each scan. It applies a temporary read-only attribute with `IOCTL_DISK_SET_DISK_ATTRIBUTES`, and verifies it by reading back the attribute and the result of `IOCTL_DISK_IS_WRITABLE`. It does not write content files, format, or take the disk offline.
+The service listens to Windows PnP device connection events and also rescans two seconds after each scan. It applies a temporary read-only attribute with `IOCTL_DISK_SET_DISK_ATTRIBUTES`, and verifies it by reading back the attribute and the result of `IOCTL_DISK_IS_WRITABLE`. It does not write content files or format. It takes the disk offline temporarily only during force eject or forced protection, after your approval.
 
 **Protection of a new disk is applied after the service detects the device.** There may be a writable interval between connection and detection/application. There is no zero-write guarantee for writes before the service starts at Windows startup, for disks plugged in while the service is stopped, or for the behaviour of every device. This is not a hardware forensic write blocker or a kernel filter driver. The on-screen verification is an operating system query, not a write attempt. An end-to-end blocking test must be done separately on a test USB drive.
 
@@ -91,7 +112,7 @@ Removal (Windows **Apps** or `Kaldir.cmd`): stops the service, removes the conne
 
 The disk's read-only flag alone is not considered sufficient. `GetVolumeInformation / FILE_READ_ONLY_VOLUME` is also checked on every mounted file system volume. If the physical disk is read-only but NTFS is still ReadWrite, the screen shows **PROTECTION INCOMPLETE**.
 
-For an ON/OFF transition, the volume GUID paths of the selected disk are matched with the physical disk extents. When protection is turned on, all related volumes are first safely locked with `FSCTL_LOCK_VOLUME`, the file systems are dismounted under the lock, and then the disk attribute is set. After the locks are released, the remounted file systems are queried. If a lock cannot be obtained, no forced dismount is done; open files must be closed. When protection is turned on, a partial block at disk level is kept; the application does not silently turn it off to complete pending writes. Locking may flush cached writes made before the protection change to the disk. For this reason, the method is not a zero-write guarantee from the first moment.
+For an ON/OFF transition, the volume GUID paths of the selected disk are matched with the physical disk extents. When protection is turned on, all related volumes are first safely locked with `FSCTL_LOCK_VOLUME`, the file systems are dismounted under the lock, and then the disk attribute is set. After the locks are released, the remounted file systems are queried. If a lock cannot be obtained, no forced dismount is done automatically; close the open files, or approve forced protection when asked. When protection is turned on, a partial block at disk level is kept; the application does not silently turn it off to complete pending writes. Locking may flush cached writes made before the protection change to the disk. For this reason, the method is not a zero-write guarantee from the first moment.
 
 Protection OFF is an explicit write permission: first the disk lock is removed; if the file system is still read-only, a safe remount is applied. With a disk read-only / NTFS writable mismatch left over from an old version, pending writes may also block the safe lock. In such a case, do OFF and then ON only on a disk you have allowed to be written; heed the on-screen warning until protection is complete.
 

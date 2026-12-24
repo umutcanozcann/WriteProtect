@@ -1,4 +1,4 @@
-# WriteProtect 1.4.5
+# WriteProtect 3.0.1
 
 **Yükseltme öncesi** Açık işleri bitirin. 1.2 güven kayıtlarında Windows UniqueId alanı yoktur. Bu kayıtlar listede saklanır ancak yeniden “Güvenilir yap” seçilene kadar bağlı uygun USB diskler korumaya alınır. Manuel AÇ aynı Windows açılışında yeniden takma ve servis yeniden başlatma sonrasında da geçerlidir. KAPA ile açıkça kaldırılabilir.
 
@@ -12,7 +12,7 @@ Arayüz Türkçe ve İngilizce kullanılabilir. Kurulumda seçilen dil tüm kull
 
 ## Güncelleme denetimi
 
-Tepsi uygulaması her açılışta (oturum açılışı dahil) ve sonra günde bir kez `github.com/umutcanozcann/WriteProtect` deposundaki son yayını denetler. Daha yeni sürüm varsa başlıkta **⬇ x.y.z sürümü var** düğmesi ve bildirim çıkar; tıklayınca GitHub sürüm sayfası açılır. Program kendiliğinden indirmez ve kurmaz. Elle denetim: tepsi menüsü → **Güncellemeleri denetle**. İstek yalnız GitHub'ın genel API'sine gider, kullanıcı ya da disk bilgisi gönderilmez. Ağa çıkmaması gereken bilgisayarda kapatmak için yönetici olarak `HKLM\SOFTWARE\WriteProtectGuard` altına `UpdateCheck` = 0 (DWORD) yazın.
+Tepsi uygulaması her açılışta (oturum açılışı dahil) ve sonra günde bir kez `github.com/umutcanozcann/WriteProtect` deposundaki son yayını denetler. Daha yeni sürüm varsa başlıkta **⬇ x.y.z sürümü var** düğmesi ve yeniliklerin yazdığı bir pencere çıkar; **GitHub'dan indir** sürüm sayfasını açar. Program kendiliğinden indirmez ve kurmaz. Elle denetim: tepsi menüsü → **Güncellemeleri denetle**. İstek yalnız GitHub'ın genel API'sine gider, kullanıcı ya da disk bilgisi gönderilmez. Ağa çıkmaması gereken bilgisayarda kapatmak için yönetici olarak `HKLM\SOFTWARE\WriteProtectGuard` altına `UpdateCheck` = 0 (DWORD) yazın.
 
 ## İstenen davranış
 
@@ -37,6 +37,27 @@ Kurulum: `%ProgramFiles%\WriteProtect`. Servis: `WriteProtectGuard`. Pencereyi k
 
 Güvenilir kayıt `%ProgramData%\WriteProtectGuard\trusted.json` dosyasındadır. Bilgisayar ve servis yeniden başlatmalarında korunur. Normal diskin elle KAPA seçimi yalnızca mevcut servis/aygıt bağlantısı içindir; servis yeniden başlarsa yeniden korumalı başlar.
 
+## Yeni USB kalkanı (deneme)
+
+Başlangıçta kapalıdır; başlıktaki **🛡 USB kalkanı** düğmesinden açılır. Açıkken Windows, ilk kez takılan USB depolama aygıtına (HDD, SSD, flash bellek, kart okuyucu) sürücü kurmaz; disk oluşmaz ve diske disk komutu gitmez. Daha önce tanınan aygıtlar etkilenmez. Seri numarası olmayan bir aygıt başka USB portunda yeni sayılabilir.
+
+- **Orijinal sürücüyle aç:** Disk kendi sürücüsüyle, tam hızda açılır ve sonraki takılışlarda da öyle kalır. Bu anda Windows, koruma devreye girmeden önce diske yazabilir; delil diskine izin vermeyin.
+- **Salt okunur aç:** `usbipd-win` ve `usbip-win2` (`C:\Program Files\USBip`) kuruluysa disk "HopeTech Protected Device - …" adıyla açılır. Windows'un komutu diske iletilmez; diske yalnız programın kurduğu okuma ve tanıtma komutları gider. Daha yavaştır. Bileşik aygıtlar, çok yuvalı kart okuyucular ve yalnız UASP sunan diskler desteklenmez; engelli kalır.
+- Servis durursa salt okunur disk kaybolur, yazılabilir hâle gelmez; yeni diskler engelli kalır.
+- Kalkanı kapatmak ya da programı kaldırmak ilkeyi siler ve devralınan diskleri orijinal sürücüsüne döndürür. Bilgisayarda kurumun kendi aygıt kurma ilkesi varsa kalkan açılmaz.
+
+Kalkan, Windows'un aygıt kurma kısıtlamasını kullanır (`USB\Class_08`). Yönetici yetkili bir program bu ayarı kaldırabilir. Donanımsal yazma engelleyicinin yerini tutmaz.
+
+## Günlük kendini sınama
+
+`usbip-win2` kuruluysa servis günde bir kez içeriği bellekte duran yepyeni bir sanal USB disk takar ve ona ulaşan komutları sayar. Gerçek disklere dokunulmaz. Sonuç ekranın ortasında gösterilir:
+
+- **Sisteminiz güvenli:** Kalkan açık; diske hiçbir komut gitmedi ve salt okunur açılan ikinci diskte yazma reddedildi.
+- **Yeni diskler ilk anda korunmuyor:** Kalkan kapalı; varsa Windows'un gönderdiği yazma sayısı yazılır.
+- **Güvenlik testi başarısız / yapılamadı:** Sonuç güvenli sayılmaz.
+
+Aynı pencereden kapatılabilir ya da **Şimdi test et** ile elle çalıştırılabilir. Son sonuç: `%ProgramData%\WriteProtectGuard\selftest.json`.
+
 ## "Sürücü kullanımda" uyarısı
 
 Açık dosyası olan sürücü güvenle salt okunur bağlanamaz ve **KORUMA TAMAMLANMADI** görünür. Bu durumda disk kilitli, dosya sistemi hâlâ yazılabilir görünebilir; uyarı kalkana kadar o sürücüye veri yazmayın. Kendi diskinizse **Güvenilir yap**'a basın: yazılabilir olur ve uyarı kalkar. Salt okunur olmasını istiyorsanız **Koruma AÇ**'a basın; sürücü hâlâ kullanımdaysa zorla koruma için onay sorulur. Zorla koruma bekleyen veriyi diske yazar, açık dosyaları kapatır, sürücüyü kısa süre çevrimdışı alıp salt okunur geri bağlar.
@@ -59,7 +80,7 @@ Kapsam USB toplu depolama aygıtlarıdır: flash bellek ve USB HDD/SSD. Dahili S
 
 1.1 ve sonraki sürümler tüm USB'leri engelleyen global yazma politikasını etkinleştirmez; aksi halde güvenilir diske ayrı yazma izni verilemez. Önceden 1.0 kurulmuşsa yalnızca o sürümün yedeklediği politika değerleri bir defa geri yüklenir. Başka uygulama veya kurumun genel politikası aşılmaz; çakışma durum olarak gösterilir. Eski politika sürücüde önbelleğe alınmışsa yeniden bağlama/yeniden başlatma gerekebilir.
 
-Servis Windows PnP aygıt bağlantı olaylarını dinler, ayrıca her taramadan sonra iki saniye bekleyerek yeniden tarar. `IOCTL_DISK_SET_DISK_ATTRIBUTES` ile geçici salt okunur özniteliği uygular; özniteliği ve `IOCTL_DISK_IS_WRITABLE` sonucunu geri okuyarak doğrular. İçerik dosyası yazmaz, biçimlendirmez veya diski çevrimdışına almaz.
+Servis Windows PnP aygıt bağlantı olaylarını dinler, ayrıca her taramadan sonra iki saniye bekleyerek yeniden tarar. `IOCTL_DISK_SET_DISK_ATTRIBUTES` ile geçici salt okunur özniteliği uygular; özniteliği ve `IOCTL_DISK_IS_WRITABLE` sonucunu geri okuyarak doğrular. İçerik dosyası yazmaz ve biçimlendirmez. Diski yalnız onayladığınız zorla çıkarma veya zorla koruma sırasında geçici olarak çevrimdışı alır.
 
 **Yeni diske koruma servis aygıtı algıladıktan sonra uygulanır.** Bağlantı ile algılama/uygulama arasında yazılabilir bir aralık olabilir. Windows başlangıcında servis başlamadan önceki yazmalar, servis durmuşken takılan diskler ve her aygıtın davranışı için sıfır-yazma garantisi yoktur. Bu, donanımsal adli yazma engelleyici ya da kernel filtre sürücüsü değildir. Ekrandaki doğrulama yazma girişimi değil, işletim sistemi sorgusudur. Uçtan uca engelleme testi deneme amaçlı bir USB üzerinde ayrıca yapılmalıdır.
 
@@ -90,7 +111,7 @@ Kaldırma (Windows **Uygulamalar** ya da `Kaldir.cmd`): servisi durdurur, uygula
 
 Diskin salt okunur bayrağı tek başına yeterli kabul edilmez. Her bağlı dosya sistemi biriminde `GetVolumeInformation / FILE_READ_ONLY_VOLUME` da kontrol edilir. Fiziksel disk salt okunur olup NTFS hâlâ ReadWrite ise ekran **KORUMA TAMAMLANMADI** gösterir.
 
-AÇ/KAPA geçişi için seçili diskin volume GUID yolları fiziksel disk uzantılarıyla eşleştirilir. Koruma açılırken bütün ilgili birimler önce `FSCTL_LOCK_VOLUME` ile güvenle kilitlenir, kilit altında dosya sistemleri ayrılır, ardından disk özniteliği ayarlanır. Kilitler bırakıldıktan sonra yeniden bağlanan dosya sistemleri sorgulanır. Kilit alınamazsa zorla ayırma yapılmaz; açık dosyaların kapatılması gerekir. Koruma açılırken disk seviyesindeki kısmi engel korunur; uygulama onu gizlice kapatıp bekleyen yazmaları tamamlamaz. Kilitleme, koruma geçişinden önceki önbelleğe alınmış yazmaları diske aktarabilir. Bu nedenle yöntem ilk andan itibaren sıfır-yazma garantisi değildir.
+AÇ/KAPA geçişi için seçili diskin volume GUID yolları fiziksel disk uzantılarıyla eşleştirilir. Koruma açılırken bütün ilgili birimler önce `FSCTL_LOCK_VOLUME` ile güvenle kilitlenir, kilit altında dosya sistemleri ayrılır, ardından disk özniteliği ayarlanır. Kilitler bırakıldıktan sonra yeniden bağlanan dosya sistemleri sorgulanır. Kilit alınamazsa kendiliğinden zorla ayırma yapılmaz; açık dosyaları kapatın ya da sorulduğunda zorla korumayı onaylayın. Koruma açılırken disk seviyesindeki kısmi engel korunur; uygulama onu gizlice kapatıp bekleyen yazmaları tamamlamaz. Kilitleme, koruma geçişinden önceki önbelleğe alınmış yazmaları diske aktarabilir. Bu nedenle yöntem ilk andan itibaren sıfır-yazma garantisi değildir.
 
 Koruma KAPA açık bir yazma iznidir: önce disk kilidi kaldırılır; dosya sistemi hâlâ salt okunursa güvenli yeniden bağlama uygulanır. Eski sürümden kalan disk salt okunur / NTFS yazılabilir uyumsuzluğunda bekleyen yazmalar güvenli kilidi de engelleyebilir. Böyle bir durumda yalnızca yazılmasına izin verdiğiniz diskte KAPA, ardından AÇ geçişi yapın; koruma tamamlanana kadar ekrandaki uyarıyı dikkate alın.
 
