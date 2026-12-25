@@ -114,7 +114,7 @@ namespace WriteProtect
             { "Dahili / sistem / kritik disk. Değiştirilmez.", "Internal / system / critical disk. Never modified." },
             { "Servis bağlı değil; yalnız Windows envanteri.", "Service not connected; Windows inventory only." },
             // Ana pencere
-            { "WriteProtect 3.0.1 • Sürücü Bazında USB Koruması", "WriteProtect 3.0.1 • Per-Drive USB Protection" },
+            { "WriteProtect 3.0.2 • Sürücü Bazında USB Koruması", "WriteProtect 3.0.2 • Per-Drive USB Protection" },
             { "WriteProtect 2.0 • Kernel test sürümü", "WriteProtect 2.0 • Kernel test build" },
             { "Her sürücü için ayrı yazma koruması  ·  kalıcı güvenilir listesi", "Separate write protection for each drive  ·  persistent trusted list" },
             { "⟳  Yenile", "⟳  Refresh" },

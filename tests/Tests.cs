@@ -216,6 +216,12 @@ class Tests
             using (var watcher = new DeviceWatcher(path => { }, () => { })) Check(true, "real Windows PnP notification registration and disposal");
             Application.EnableVisualStyles();
             L.Use("tr");
+            using (var hidden = new TrayForm(true, "test-no-tray-icon"))
+            {
+                typeof(TrayForm).GetField("busy", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(hidden, true); int shows = 0; hidden.VisibleChanged += (s1, e1) => { if (hidden.Visible) shows++; };
+                hidden.Visible = true; Check(!hidden.Visible && shows == 0 && hidden.IsHandleCreated && Field<bool>(hidden, "begun"), "tray start never shows the window but starts working");
+                hidden.Show(); Check(hidden.Visible && shows == 1, "window opens normally when requested after a tray start");
+            }
             using (var form = new TrayForm(false, "test-no-tray-icon"))
             {
                 var apply = typeof(TrayForm).GetMethod("ApplyStatus", BindingFlags.Instance | BindingFlags.NonPublic);

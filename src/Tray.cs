@@ -306,6 +306,7 @@ namespace WriteProtect
         private bool acting;
         private bool quitting;
         private readonly bool startHidden;
+        private bool begun;
         private int captures;
         private int S(float v) { return (int)Math.Round(v * k); }
         public TrayForm(bool startHidden, string screenshot)
@@ -365,31 +366,40 @@ namespace WriteProtect
             tray = new NotifyIcon { Icon = SystemIcons.Warning, ContextMenuStrip = menu, Visible = screenshot == null };
             tray.DoubleClick += (s, e) => ShowWindow();
             timer = new System.Windows.Forms.Timer { Interval = 3000 }; timer.Tick += (s, e) => { CheckStale(); RefreshStatus(); };
-            Shown += (s, e) =>
-            {
-                if (startHidden) Hide(); timer.Start(); RefreshStatus();
-#if !KERNEL_GATE
-                if (screenshot == null) ShowNewVersionNotes();
-                // Açılışta (oturum açılışı dahil) ve sonra günde bir GitHub'daki son sürüm denetlenir; ekran görüntüsü/test kipinde ağa çıkılmaz.
-                if (screenshot == null && UpdateCheck.Enabled)
-                {
-                    System.Windows.Forms.Timer first = new System.Windows.Forms.Timer { Interval = 5000 };
-                    first.Tick += (a, b) => { first.Stop(); first.Dispose(); CheckUpdates(false); };
-                    first.Start();
-                    updateTimer.Tick += (a, b) => CheckUpdates(false); updateTimer.Start();
-                }
-#endif
-            };
+            Shown += (s, e) => Begin();
             FormClosing += (s, e) => { if (!quitting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); } };
             L.Changed += OnLanguageChanged;
             FormClosed += (s, e) => { L.Changed -= OnLanguageChanged; timer.Dispose(); updateTimer.Dispose(); tips.Dispose(); tray.Visible = false; tray.Dispose(); };
             SetBanner(Tone.Warn);
             ApplyLanguage();
         }
+        // Açılışta (--tray) pencere hiç gösterilmez. Önce gösterip sonra gizlemek, oturum açılırken pencerenin bir an belirmesine yol açıyordu.
+        protected override void SetVisibleCore(bool value)
+        {
+            if (value && startHidden && !begun) { if (!IsHandleCreated) CreateHandle(); base.SetVisibleCore(false); Begin(); return; }
+            base.SetVisibleCore(value);
+        }
+        // İlk açılış işleri; pencere gizli başlasa da görünür başlasa da bir kez çalışır.
+        private void Begin()
+        {
+            if (begun) return; begun = true;
+            timer.Start(); RefreshStatus();
+#if !KERNEL_GATE
+            if (screenshot == null) ShowNewVersionNotes();
+            // Açılışta (oturum açılışı dahil) ve sonra günde bir GitHub'daki son sürüm denetlenir; ekran görüntüsü/test kipinde ağa çıkılmaz.
+            if (screenshot == null && UpdateCheck.Enabled)
+            {
+                System.Windows.Forms.Timer first = new System.Windows.Forms.Timer { Interval = 5000 };
+                first.Tick += (a, b) => { first.Stop(); first.Dispose(); CheckUpdates(false); };
+                first.Start();
+                updateTimer.Tick += (a, b) => CheckUpdates(false); updateTimer.Start();
+            }
+#endif
+        }
         // Sabit metinler; dil değişince yeniden yazılır. Duruma bağlı metinler ApplyStatus içinde çevrilir.
         private void ApplyLanguage()
         {
-            Text = L.T("WriteProtect 3.0.1 • Sürücü Bazında USB Koruması");
+            Text = L.T("WriteProtect 3.0.2 • Sürücü Bazında USB Koruması");
 #if KERNEL_GATE
             Text = L.T("WriteProtect 2.0 • Kernel test sürümü");
 #endif

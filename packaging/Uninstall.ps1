@@ -29,7 +29,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw (M 'Servis kaydı kaldırılamadı.' 'The service registration could not be removed.') }
     $runPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
     $run = Get-RegValue $runPath 'WriteProtect'
-    if ($run -eq ('"{0}" --tray' -f $exe)) { Remove-ItemProperty -Path $runPath -Name WriteProtect }
+    # Kaydın adı bizimdir; içeriği elle değiştirilmiş olsa da (ör. gizli başlatma) geride bırakılmaz.
+    if ($null -ne $run) { Remove-ItemProperty -Path $runPath -Name WriteProtect }
     Get-Process WriteProtect -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force
     if (-not $KeepProtection) {
         Remove-Item -LiteralPath 'HKLM:\SOFTWARE\WriteProtectGuard\PolicyBackup' -ErrorAction SilentlyContinue

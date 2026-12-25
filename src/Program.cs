@@ -10,7 +10,7 @@ using System.Windows.Forms;
 #if KERNEL_GATE
 [assembly: System.Reflection.AssemblyVersion("2.0.0.4")]
 #else
-[assembly: System.Reflection.AssemblyVersion("3.0.1.0")]
+[assembly: System.Reflection.AssemblyVersion("3.0.2.0")]
 #endif
 [assembly: System.Reflection.AssemblyDescription("USB yazma koruma servisi ve sistem tepsisi")]
 

@@ -21,7 +21,7 @@ Get the latest build from [Releases](https://github.com/umutcanozcann/WriteProte
 The executables are not code-signed, so Windows SmartScreen may warn. Check the download against `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\WriteProtect-3.0.1-Setup.exe -Algorithm SHA256
+Get-FileHash .\WriteProtect-3.0.2-Setup.exe -Algorithm SHA256
 ```
 
 **Use 1.4.5 or later.** Version 1.3.1 cannot be installed on Windows with a Turkish regional format ("Invalid package manifest").

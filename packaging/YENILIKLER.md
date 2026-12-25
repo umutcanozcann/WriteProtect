@@ -1,6 +1,12 @@
-# WriteProtect 3.0.1
+# WriteProtect 3.0.2
 
 ## Türkçe
+
+**3.0.2 düzeltmeleri**
+- Bilgisayar açılırken WriteProtect penceresi artık bir an görünüp kaybolmaz; program doğrudan saat yanındaki simgeyle başlar. Simgeye çift tıklayınca pencere açılır.
+- Program kaldırılırken elle değiştirilmiş başlangıç kaydı da silinir.
+
+3.0.1 ile gelenler:
 
 **Yeni USB kalkanı (deneme, başlangıçta kapalı)**
 - Yeni takılan USB diski Windows hiç açmaz; siz karar verene kadar diske hiçbir komut gitmez. Harici HDD ve SSD, flash bellek ve kart okuyucular kapsamdadır.
@@ -24,6 +30,12 @@
 - Salt okunur açılan disk daha yavaş çalışır.
 
 ## English
+
+**Fixes in 3.0.2**
+- The WriteProtect window no longer flashes for a moment at Windows startup; the program starts directly as the icon next to the clock. Double-click the icon to open the window.
+- Uninstalling also removes a startup entry that was changed by hand.
+
+Introduced in 3.0.1:
 
 **New USB shield (experimental, off by default)**
 - Windows does not open a newly connected USB disk at all; no command reaches it until you decide. External HDDs and SSDs, flash drives and card readers are covered.

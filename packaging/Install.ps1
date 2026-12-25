@@ -89,7 +89,7 @@ try {
         }
     }
     if (-not (Test-Path -LiteralPath 'HKLM:\SOFTWARE\WriteProtectGuard')) { New-Item -Path 'HKLM:\SOFTWARE\WriteProtectGuard' | Out-Null }
-    New-ItemProperty -Path 'HKLM:\SOFTWARE\WriteProtectGuard' -Name InstalledVersion -Value '3.0.1' -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path 'HKLM:\SOFTWARE\WriteProtectGuard' -Name InstalledVersion -Value '3.0.2' -PropertyType String -Force | Out-Null
     New-ItemProperty -Path 'HKLM:\SOFTWARE\WriteProtectGuard' -Name Language -Value $Language -PropertyType String -Force | Out-Null
     if (-not $existing) {
         New-Service -Name $serviceName -BinaryPathName $binary -DisplayName 'WriteProtect USB Yazma Koruması' -StartupType Automatic -Description 'Sürücü bazında USB yazma koruması; güvenilir sürücüler açılışta yazılabilir.' | Out-Null
@@ -105,7 +105,7 @@ try {
     if (-not (Test-Path -LiteralPath $uninstallKey)) { New-Item -Path $uninstallKey | Out-Null }
     $uninstallCommand = '"{0}\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "{1}"' -f $env:SystemRoot, (Join-Path $target 'Uninstall.ps1')
     $sizeKb = [int]((Get-ChildItem -LiteralPath $target -File | Measure-Object Length -Sum).Sum / 1KB)
-    foreach ($entry in @(@('DisplayName','WriteProtect','String'), @('DisplayVersion','3.0.1','String'), @('DisplayIcon',$exe,'String'), @('InstallLocation',$target,'String'),
+    foreach ($entry in @(@('DisplayName','WriteProtect','String'), @('DisplayVersion','3.0.2','String'), @('DisplayIcon',$exe,'String'), @('InstallLocation',$target,'String'),
                          @('UninstallString',$uninstallCommand,'String'), @('NoModify',1,'DWord'), @('NoRepair',1,'DWord'), @('EstimatedSize',$sizeKb,'DWord'))) {
         New-ItemProperty -Path $uninstallKey -Name $entry[0] -Value $entry[1] -PropertyType $entry[2] -Force | Out-Null
     }

@@ -1,4 +1,4 @@
-# WriteProtect 3.0.1
+# WriteProtect 3.0.2
 
 **Yükseltme öncesi** Açık işleri bitirin. 1.2 güven kayıtlarında Windows UniqueId alanı yoktur. Bu kayıtlar listede saklanır ancak yeniden “Güvenilir yap” seçilene kadar bağlı uygun USB diskler korumaya alınır. Manuel AÇ aynı Windows açılışında yeniden takma ve servis yeniden başlatma sonrasında da geçerlidir. KAPA ile açıkça kaldırılabilir.
 

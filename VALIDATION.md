@@ -1,4 +1,8 @@
-# WriteProtect 3.0.1
+# WriteProtect 3.0.2
+
+Açılışta (`--tray`) ana pencere önce gösterilip sonra gizleniyordu; kullanıcı bildirimi üzerine 3.0.1'de ölçüldü (üç denemede 31, 0 ve 15 ms görünür). 3.0.2 pencereyi hiç göstermez. Kaldırma betiği, içeriği değiştirilmiş `WriteProtect` başlangıç kaydını da siler. Servis, kalkan ve geçit kodu 3.0.1 ile aynıdır. Aynı ölçümde 3.0.2 penceresi 8 açılışın 8'inde hiç görünmedi (`FlashWatch`); 131 test geçti. Gerçek oturum açılışında ve değiştirilmiş başlangıç kaydıyla kaldırma henüz denenmedi.
+
+## WriteProtect 3.0.1
 
 Eklenen: Yeni USB kalkanı (`src/Shield.cs`), salt okunur USB geçidi (`src/UsbMsc.cs`), günlük kendini sınama ve yenilik pencereleri (`src/ShieldUi.cs`). C# testlerinde geçit, arkasında bilerek yazılabilir bir sahte diskle 256 komutun hepsine karşı sınandı; hiçbiri diske yazmadı. Aynı yöntemin Python denemesi gerçek bir SanDisk bellekte çalıştı: 46.156 komut gitti, hepsi okuma/tanıtma; içerik değişmedi. Canlı deneme (Windows 11, 24.12.2026 22:09, `lab/usbip-msc/ShieldLive.cs`, yalnız sanal diskler):
 

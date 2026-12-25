@@ -26,7 +26,7 @@ Write-Output "Paket hazır: $dist"
 $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $releases = Join-Path $PSScriptRoot 'releases'
 New-Item -ItemType Directory -Path $releases -Force | Out-Null
-$setupExe = Join-Path $releases 'WriteProtect-3.0.1-Setup.exe'
+$setupExe = Join-Path $releases 'WriteProtect-3.0.2-Setup.exe'
 $resources = Get-ChildItem -LiteralPath $dist -File | Sort-Object Name | ForEach-Object { '/resource:{0},payload/{1}' -f $_.FullName, $_.Name }
 & $csc /nologo /target:winexe /platform:x64 /langversion:5 /optimize+ /debug- "/out:$setupExe" "/win32manifest:$(Join-Path $PSScriptRoot 'setup\setup.manifest')" "/win32icon:$(Join-Path $PSScriptRoot 'assets\app.ico')" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Core.dll @resources (Join-Path $PSScriptRoot 'setup\Setup.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Kurulum exe derlemesi başarısız.' }

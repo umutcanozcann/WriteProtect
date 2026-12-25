@@ -1,4 +1,4 @@
-# WriteProtect 3.0.1
+# WriteProtect 3.0.2
 
 **Before upgrading** Finish open work. Trust records from 1.2 have no Windows UniqueId field. They stay in the list, but until you choose “Trust drive” again, eligible connected USB disks are put under protection. A manual ON stays in effect after re-plugging and after a service restart within the same Windows boot. You can explicitly remove it with OFF.
 
